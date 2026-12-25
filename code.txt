@@ -1,0 +1,201 @@
+function doGet(e) {
+  // รองรับการดึงรายชื่อจากภายนอก (เช่น GitHub Pages) ผ่าน ?action=roster
+  if (e && e.parameter && e.parameter.action === 'roster') {
+    return ContentService
+      .createTextOutput(JSON.stringify(getStudentRoster()))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('ระบบตรวจข้อสอบ OMR - ว23103 ม.3')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * รองรับการส่งคะแนนจากหน้าเว็บภายนอก (เช่น GitHub Pages)
+ * ใช้ Content-Type: text/plain;charset=utf-8 จากฝั่งหน้าเว็บเพื่อเลี่ยง CORS preflight
+ */
+function doPost(e) {
+  var res;
+  try {
+    var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var payload = JSON.parse(raw);
+    if (payload.action === 'roster') {
+      res = getStudentRoster();
+    } else {
+      var recs = Array.isArray(payload) ? payload : (payload.records || []);
+      res = saveBatchScores(recs);
+    }
+  } catch (err) {
+    res = { success: false, message: 'อ่านข้อมูลไม่สำเร็จ: ' + err.toString() };
+  }
+  return ContentService
+    .createTextOutput(JSON.stringify(res))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * ดึงรายชื่อนักเรียนทั้งหมดจากชีต "รายชื่อนักเรียน_ม3" ส่งไปให้หน้าเว็บ
+ */
+function getStudentRoster() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('รายชื่อนักเรียน_ม3');
+  if (!sheet) {
+    return { success: false, roster: [], message: 'ไม่พบชีต "รายชื่อนักเรียน_ม3" กรุณานำเข้าไฟล์รายชื่อก่อน' };
+  }
+
+  var data = sheet.getDataRange().getValues();
+  var roster = [];
+  for (var i = 1; i < data.length; i++) {
+    var room = String(data[i][0] || '').trim();
+    var noRaw = String(data[i][1] || '').trim();
+    var no = (noRaw !== '' && !isNaN(Number(noRaw))) ? String(Number(noRaw)) : noRaw;
+    var stuId = String(data[i][2] || '').trim();
+    var name = String(data[i][3] || '').trim();
+    if (room && name) {
+      roster.push({ room: room, no: no, stuId: stuId, name: name });
+    }
+  }
+  return { success: true, roster: roster };
+}
+
+/**
+ * รับข้อมูลคะแนนเป็นชุด (Batch) แล้วบันทึกลง Google Sheets อัตโนมัติ (Smart Upsert)
+ */
+function saveBatchScores(records) {
+  if (!records || records.length === 0) {
+    return { success: false, message: 'ไม่มีข้อมูลสำหรับบันทึก' };
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetName = 'ผลสอบ_ว23103_ตอนที่1';
+    var sheet = ss.getSheetByName(sheetName);
+
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+      var headers = [
+        'วัน-เวลาที่ส่ง', 'ห้อง', 'เลขที่', 'รหัสนักเรียน', 'ชื่อ-นามสกุล', 'คะแนนรวม (10)',
+        'ข้อ 1', 'ข้อ 2', 'ข้อ 3', 'ข้อ 4', 'ข้อ 5',
+        'ข้อ 6', 'ข้อ 7', 'ข้อ 8', 'ข้อ 9', 'ข้อ 10', 'หมายเหตุ'
+      ];
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      sheet.getRange(1, 1, 1, headers.length)
+        .setFontWeight('bold')
+        .setBackground('#1e293b')
+        .setFontColor('#ffffff');
+      sheet.setFrozenRows(1);
+    }
+
+    var rosterSheet = ss.getSheetByName('รายชื่อนักเรียน_ม3');
+    var rosterMap = {};
+    if (rosterSheet) {
+      var rData = rosterSheet.getDataRange().getValues();
+      for (var j = 1; j < rData.length; j++) {
+        var rRoom = String(rData[j][0] || '').trim();
+        var rNoRaw = String(rData[j][1] || '').trim();
+        if (rRoom && rNoRaw !== '' && !isNaN(Number(rNoRaw))) {
+          rosterMap[rRoom + '|' + Number(rNoRaw)] = {
+            stuId: String(rData[j][2] || '').trim(),
+            name: String(rData[j][3] || '').trim()
+          };
+        }
+      }
+    }
+
+    var existingData = sheet.getDataRange().getValues();
+    var existingRowMap = {};
+    for (var e = 1; e < existingData.length; e++) {
+      var eRoom = String(existingData[e][1] || '').trim();
+      var eNoRaw = String(existingData[e][2] || '').trim();
+      if (eRoom && eNoRaw !== '' && !isNaN(Number(eNoRaw))) {
+        existingRowMap[eRoom + '|' + Number(eNoRaw)] = e + 1;
+      }
+    }
+
+    var now = Utilities.formatDate(new Date(), 'GMT+7', 'dd/MM/yyyy HH:mm:ss');
+    var rowsToAppend = [];
+    var appendedKeys = {};
+    var extraStudents = [];
+    var updatedCount = 0;
+
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      var room = String(r.room || '').trim();
+      var noRaw = String(r.no || '').trim();
+      var noNum = (noRaw !== '' && noRaw !== '-' && !isNaN(Number(noRaw))) ? Number(noRaw) : null;
+      var noOut = (noNum !== null) ? noNum : (noRaw || '-');
+      var lookupKey = (room && noNum !== null) ? (room + '|' + noNum) : null;
+
+      var stuId = String(r.stuId || '').trim();
+      var name = String(r.name || '').trim();
+      var isExtra = Boolean(r.isExtra);
+
+      if (lookupKey && rosterMap[lookupKey] && (!name || name === '-')) {
+        name = rosterMap[lookupKey].name;
+        if (!stuId || stuId === '-') stuId = rosterMap[lookupKey].stuId;
+        isExtra = false;
+      }
+
+      var ans = r.answers || [];
+      var note = isExtra ? 'ชื่อตกหล่น/เพิ่มเอง' : 'อัตโนมัติ';
+
+      var row = [
+        now,
+        room || '-',
+        noOut,
+        stuId || '-',
+        name || '-',
+        Number(r.score) || 0
+      ];
+      for (var q = 0; q < 10; q++) {
+        row.push(ans[q] || '-');
+      }
+      row.push(note);
+
+      if (lookupKey && existingRowMap[lookupKey]) {
+        row[16] = isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)';
+        sheet.getRange(existingRowMap[lookupKey], 1, 1, row.length).setValues([row]);
+        updatedCount++;
+      } else if (lookupKey && appendedKeys[lookupKey] !== undefined) {
+        row[16] = isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)';
+        rowsToAppend[appendedKeys[lookupKey]] = row;
+      } else {
+        if (lookupKey) appendedKeys[lookupKey] = rowsToAppend.length;
+        rowsToAppend.push(row);
+      }
+
+      if (isExtra && name && name !== '-' && (!lookupKey || !rosterMap[lookupKey])) {
+        extraStudents.push([room || '-', noOut, stuId || '-', name]);
+        if (lookupKey) rosterMap[lookupKey] = { stuId: stuId, name: name };
+      }
+    }
+
+    if (rowsToAppend.length > 0) {
+      var lastRow = sheet.getLastRow();
+      sheet.getRange(lastRow + 1, 1, rowsToAppend.length, rowsToAppend[0].length)
+        .setValues(rowsToAppend);
+    }
+
+    if (extraStudents.length > 0 && rosterSheet) {
+      rosterSheet.getRange(rosterSheet.getLastRow() + 1, 1, extraStudents.length, 4)
+        .setValues(extraStudents);
+    }
+
+    return {
+      success: true,
+      inserted: rowsToAppend.length,
+      updated: updatedCount,
+      message: 'บันทึกสำเร็จ (เพิ่มใหม่ ' + rowsToAppend.length + ' คน, อัปเดตข้อมูลเดิม ' + updatedCount + ' คน)'
+    };
+
+  } catch (e) {
+    return { success: false, message: 'เกิดข้อผิดพลาด: ' + e.toString() };
+  } finally {
+    lock.releaseLock();
+  }
+}
