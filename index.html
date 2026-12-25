@@ -318,7 +318,7 @@
       </div>
 
       <div class="score-banner" style="margin-top:10px;">
-        <div style="font-size:0.84rem;">คะแนนปรนัย (40 ข้อ)</div>
+        <div style="font-size:0.84rem;" id="scoreBannerTitle">คะแนนปรนัย (40 ข้อ)</div>
         <div class="score-num" id="scoreDisplay">0 / 40</div>
         <div class="score-sub" id="scaledScoreDisplay"></div>
         <div id="warnSummary" style="font-size:0.74rem; color:#b45309; margin-top:2px;"></div>
@@ -348,7 +348,7 @@
   <!-- ==================== TAB 3: ANSWER KEY & SETTINGS ==================== -->
   <div id="tab-key" class="tab-content">
     <div class="card">
-      <strong>🔑 ตั้งค่าเฉลย จ23202 (40 ข้อ • A–E)</strong>
+      <strong id="keyCardTitle">🔑 ตั้งค่าเฉลย จ23202 (40 ข้อ • A–E)</strong>
       <p style="font-size:0.76rem; color:#64748b; margin:4px 0 10px;">
         ค่าเริ่มต้นโหลดเฉลย 40 ข้อจากภาพใบคำตอบต้นฉบับให้แล้ว สามารถแก้ทีละข้อ หรือกดสแกนใบเฉลยใหม่ได้ทันที
       </p>
@@ -361,22 +361,37 @@
     </div>
 
     <div class="card">
-      <strong>⚖️ ตั้งค่าการคิดคะแนนเต็ม (แปลงคะแนน)</strong>
-      <p style="font-size:0.74rem; color:#64748b; margin:4px 0 8px;">
-        ระบบจะบันทึกทั้ง <strong>คะแนนดิบ (/40)</strong> และ <strong>คะแนนสุทธิ</strong> ตามคะแนนเต็มที่ตั้งไว้ (เช่น ข้อสอบ 40 ข้อ คิดเต็ม 20 คะแนน หรือ 15 คะแนน)
+      <strong>⚖️ ตั้งค่าจำนวนข้อที่ตรวจ &amp; คะแนนเต็ม</strong>
+      <p style="font-size:0.74rem; color:#64748b; margin:4px 0 10px;">
+        ใช้กระดาษ 40 ข้อแผ่นเดิมตรวจข้อสอบที่มี 20, 30 หรือ 40 ข้อได้ทันที (ข้อที่เกินจะถูกข้ามและไม่ขึ้นแจ้งเตือน)
       </p>
       <div class="row-grid">
         <div>
-          <label>คะแนนเต็มปรนัย 40 ข้อ</label>
+          <label>จำนวนข้อที่ใช้ตรวจจริง (1–40 ข้อ)</label>
+          <input type="number" id="activeQInput" min="1" max="40" value="40" onchange="saveActiveQCount(this.value)">
+        </div>
+        <div>
+          <label>เลือกด่วน</label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(20)">20 ข้อ</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(30)">30 ข้อ</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(40)">40 ข้อ</button>
+          </div>
+        </div>
+      </div>
+      <div class="row-grid">
+        <div>
+          <label>คะแนนเต็มปรนัย (คะแนนสุทธิ)</label>
           <select id="fullScoreSelect" onchange="saveScoreSettings()">
-            <option value="40">40 คะแนน (ข้อละ 1 คะแนน)</option>
-            <option value="20">20 คะแนน (ข้อละ 0.5 คะแนน)</option>
-            <option value="15">15 คะแนน (แปลงสัดส่วน /15)</option>
-            <option value="10">10 คะแนน (ข้อละ 0.25 คะแนน)</option>
+            <option value="40">40 คะแนน</option>
+            <option value="30">30 คะแนน</option>
+            <option value="20">20 คะแนน</option>
+            <option value="15">15 คะแนน</option>
+            <option value="10">10 คะแนน</option>
           </select>
         </div>
         <div>
-          <label>ตัวอย่างเมื่อได้ 32/40 ข้อ</label>
+          <label id="scorePreviewLabel">ตัวอย่างเมื่อได้ 32/40 ข้อ</label>
           <input type="text" id="scorePreviewEx" readonly style="background:#f8fafc; font-weight:600; color:var(--primary);">
         </div>
       </div>
@@ -518,6 +533,7 @@
   let answerKey = safeJsonParse(localStorage.getItem('omr_j23202_key_v2'), [...DEFAULT_KEY]);
   if (!Array.isArray(answerKey) || answerKey.length !== TOTAL_Q) answerKey = [...DEFAULT_KEY];
 
+  let activeQCount = Math.min(TOTAL_Q, Math.max(1, Number(localStorage.getItem('omr_j23202_active_q')) || 40));
   let fullScoreMax = Number(localStorage.getItem('omr_j23202_fullscore')) || 20;
   let queue = safeJsonParse(localStorage.getItem('omr_j23202_queue'), []);
   let rosterData = safeJsonParse(localStorage.getItem('omr_j23202_roster'), []);
@@ -569,7 +585,9 @@
   }
 
   window.onload = () => {
+    document.getElementById('activeQInput').value = String(activeQCount);
     document.getElementById('fullScoreSelect').value = String(fullScoreMax);
+    syncActiveQLabels();
     updateScorePreviewEx();
     renderKeyEditor();
     renderQueue();
@@ -590,6 +608,25 @@
     fetchRosterFromSheets(true);
   }
 
+  function syncActiveQLabels() {
+    const kt = document.getElementById('keyCardTitle');
+    if (kt) kt.textContent = `🔑 ตั้งค่าเฉลย จ23202 (${activeQCount} ข้อ • A–E)`;
+    const st = document.getElementById('scoreBannerTitle');
+    if (st) st.textContent = `คะแนนปรนัย (${activeQCount} ข้อ)`;
+  }
+
+  function saveActiveQCount(val) {
+    const num = Math.min(TOTAL_Q, Math.max(1, parseInt(val, 10) || 40));
+    activeQCount = num;
+    document.getElementById('activeQInput').value = String(activeQCount);
+    safeSetStorage('omr_j23202_active_q', String(activeQCount));
+    syncActiveQLabels();
+    renderKeyEditor();
+    updateScorePreviewEx();
+    if (document.getElementById('resultBox').style.display !== 'none') renderAnsEditor();
+    showToast(`✅ ตั้งค่าจำนวนข้อที่ใช้ตรวจเป็น ${activeQCount} ข้อแล้ว`);
+  }
+
   function saveScoreSettings() {
     fullScoreMax = Number(document.getElementById('fullScoreSelect').value) || 40;
     safeSetStorage('omr_j23202_fullscore', String(fullScoreMax));
@@ -598,13 +635,16 @@
     showToast(`⚖️ ตั้งคะแนนเต็มเป็น ${fullScoreMax} คะแนนแล้ว`);
   }
 
-  function calcScaledScore(rawScore) {
-    const val = (rawScore / TOTAL_Q) * fullScoreMax;
+  function calcScaledScore(rawScore, qCount = activeQCount) {
+    const val = (rawScore / Math.max(1, qCount)) * fullScoreMax;
     return Math.round(val * 100) / 100;
   }
 
   function updateScorePreviewEx() {
-    document.getElementById('scorePreviewEx').value = `${calcScaledScore(32)} / ${fullScoreMax} คะแนน`;
+    const sample = Math.round(activeQCount * 0.8);
+    const lbl = document.getElementById('scorePreviewLabel');
+    if (lbl) lbl.textContent = `ตัวอย่างเมื่อได้ ${sample}/${activeQCount} ข้อ`;
+    document.getElementById('scorePreviewEx').value = `${calcScaledScore(sample)} / ${fullScoreMax} คะแนน`;
   }
 
   function startScanKeyMode() {
@@ -1446,22 +1486,23 @@
     }
     const detectedStuId = idDigits.some(Boolean) ? idDigits.join('') : '';
 
-    // อ่านคำตอบ 40 ข้อ (A–E)
-    currentAnswers = [];
-    currentDoubles = [];
+    // อ่านคำตอบตามจำนวนข้อที่ตั้งไว้ (1..activeQCount)
+    currentAnswers = Array(TOTAL_Q).fill('');
+    currentDoubles = Array(TOTAL_Q).fill(false);
     const ansOverlays = [];
-    for (let q = 0; q < TOTAL_Q; q++) {
+    for (let q = 0; q < activeQCount; q++) {
       const qRes = evalBubbleGroup(ink, Array.from({ length: 5 }, (_, c) => getAnsPos(q, c)));
-      currentAnswers.push(qRes.selectedIdx >= 0 ? CHOICES[qRes.selectedIdx] : '');
-      currentDoubles.push(qRes.isDouble);
+      currentAnswers[q] = qRes.selectedIdx >= 0 ? CHOICES[qRes.selectedIdx] : '';
+      currentDoubles[q] = qRes.isDouble;
       ansOverlays.push(qRes);
     }
 
-    // ถ้าอยู่ใน "โหมดสแกนใบเฉลย" ให้บันทึกคำตอบที่อ่านได้เป็นเฉลย 40 ข้อทันที
+    // ถ้าอยู่ใน "โหมดสแกนใบเฉลย" ให้บันทึกคำตอบที่อ่านได้เป็นเฉลยทันที
     const isKeyMode = document.getElementById('scanAsKeyToggle').checked;
     if (isKeyMode) {
-      const filledCount = currentAnswers.filter(Boolean).length;
-      for (let q = 0; q < TOTAL_Q; q++) {
+      const activeSlice = currentAnswers.slice(0, activeQCount);
+      const filledCount = activeSlice.filter(Boolean).length;
+      for (let q = 0; q < activeQCount; q++) {
         if (currentAnswers[q]) answerKey[q] = currentAnswers[q];
       }
       safeSetStorage('omr_j23202_key_v2', JSON.stringify(answerKey));
@@ -1469,7 +1510,7 @@
       document.getElementById('scanAsKeyToggle').checked = false;
       document.getElementById('keyModeRow').style.display = 'none';
       playBeep(1040, 140);
-      showToast(`🔑 บันทึกเฉลยจากภาพสำเร็จ (${filledCount}/${TOTAL_Q} ข้อ)!`, 3600);
+      showToast(`🔑 บันทึกเฉลยจากภาพสำเร็จ (${filledCount}/${activeQCount} ข้อ)!`, 3600);
     }
 
     // วาด Overlay ตรวจผลบนภาพที่ปรับตรงแล้ว
@@ -1487,7 +1528,7 @@
         drawRing(res.measured[res.selectedIdx], res.isDouble ? '#f59e0b' : '#2563eb', 4, 3);
       }
     });
-    for (let q = 0; q < TOTAL_Q; q++) {
+    for (let q = 0; q < activeQCount; q++) {
       const keyIdx = CHOICES.indexOf(answerKey[q]);
       const selIdx = CHOICES.indexOf(currentAnswers[q]);
       const ms = ansOverlays[q].measured;
@@ -1531,9 +1572,9 @@
 
     const warns = [];
     if (idDouble) warns.push('ฝนรหัสนักเรียนซ้ำหลัก');
-    const dblQs = currentDoubles.map((d, i) => d ? i + 1 : 0).filter(Boolean);
+    const dblQs = currentDoubles.slice(0, activeQCount).map((d, i) => d ? i + 1 : 0).filter(Boolean);
     if (dblQs.length > 0) warns.push(`ฝนซ้ำข้อ ${dblQs.join(',')}`);
-    const blankCount = currentAnswers.filter(a => !a).length;
+    const blankCount = currentAnswers.slice(0, activeQCount).filter(a => !a).length;
     if (blankCount > 0) warns.push(`ไม่ฝนคำตอบ ${blankCount} ข้อ`);
     document.getElementById('warnSummary').textContent = warns.length > 0 ? `⚠️ ตรวจพบ: ${warns.join(' • ')}` : '';
 
@@ -1582,22 +1623,22 @@
   }
 
   // ==================== SCORE & MANUAL EDIT ====================
-  function calcScore(answers) {
+  function calcScore(answers, qCount = activeQCount) {
     let s = 0;
-    for (let i = 0; i < TOTAL_Q; i++) if (answers[i] && answers[i] === answerKey[i]) s++;
+    for (let i = 0; i < qCount; i++) if (answers[i] && answers[i] === answerKey[i]) s++;
     return s;
   }
 
   function renderAnsEditor() {
-    const raw = calcScore(currentAnswers);
-    const scaled = calcScaledScore(raw);
-    document.getElementById('scoreDisplay').textContent = `${raw} / ${TOTAL_Q}`;
+    const raw = calcScore(currentAnswers, activeQCount);
+    const scaled = calcScaledScore(raw, activeQCount);
+    document.getElementById('scoreDisplay').textContent = `${raw} / ${activeQCount}`;
     document.getElementById('scaledScoreDisplay').textContent =
-      fullScoreMax !== TOTAL_Q ? `คิดเป็นคะแนนสุทธิ: ${scaled} / ${fullScoreMax} คะแนน` : '';
+      fullScoreMax !== activeQCount ? `คิดเป็นคะแนนสุทธิ: ${scaled} / ${fullScoreMax} คะแนน` : '';
 
     const box = document.getElementById('ansEditor');
     box.innerHTML = '';
-    for (let i = 0; i < TOTAL_Q; i++) {
+    for (let i = 0; i < activeQCount; i++) {
       const isCorrect = currentAnswers[i] === answerKey[i];
       const cls = currentDoubles[i] ? 'dbl' : (isCorrect ? 'correct' : 'wrong');
       const row = document.createElement('div');
@@ -1636,13 +1677,14 @@
       return showToast('⚠️ กรุณาเลือกห้องและชื่อนักเรียนก่อนบันทึก');
     }
 
-    const rawScore = calcScore(currentAnswers);
-    const scaledScore = calcScaledScore(rawScore);
+    const rawScore = calcScore(currentAnswers, activeQCount);
+    const scaledScore = calcScaledScore(rawScore, activeQCount);
     const record = {
       id: Date.now(), room, no, stuId, name, isExtra,
       score: rawScore,
+      totalQ: activeQCount,
       scaledScore,
-      answers: [...currentAnswers]
+      answers: currentAnswers.slice(0, activeQCount)
     };
 
     const dupIdx = queue.findIndex(q =>
@@ -1652,10 +1694,10 @@
     let msg = '';
     if (dupIdx >= 0) {
       queue[dupIdx] = record;
-      msg = `🔄 อัปเดต ${room} เลขที่ ${no} (${rawScore}/${TOTAL_Q})`;
+      msg = `🔄 อัปเดต ${room} เลขที่ ${no} (${rawScore}/${activeQCount})`;
     } else {
       queue.push(record);
-      msg = `✅ บันทึก ${room} เลขที่ ${no} (${rawScore}/${TOTAL_Q})`;
+      msg = `✅ บันทึก ${room} เลขที่ ${no} (${rawScore}/${activeQCount})`;
     }
 
     safeSetStorage('omr_j23202_queue', JSON.stringify(queue));
@@ -1694,7 +1736,7 @@
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
-          <strong style="color:var(--primary); font-size:1.05rem;">${item.score}/${TOTAL_Q}</strong>
+          <strong style="color:var(--primary); font-size:1.05rem;">${item.score}/${item.totalQ || activeQCount}</strong>
           <button onclick="removeQueueItem(${idx})" style="border:none; background:none; color:var(--danger); cursor:pointer;">✕</button>
         </div>
       </div>
@@ -1771,7 +1813,7 @@
   function renderKeyEditor() {
     const box = document.getElementById('keyEditor');
     box.innerHTML = '';
-    for (let i = 0; i < TOTAL_Q; i++) {
+    for (let i = 0; i < activeQCount; i++) {
       const row = document.createElement('div');
       row.className = 'ans-row';
       const btns = CHOICES.map(ch =>
