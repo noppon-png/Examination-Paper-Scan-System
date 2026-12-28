@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>ระบบตรวจข้อสอบ OMR - จ23202 ภาษาจีนพาเพลิน 6 (ม.3)</title>
+  <title>ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง</title>
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -199,8 +199,8 @@
 <div id="toast"></div>
 
 <div class="header">
-  <h1>📷 ระบบตรวจข้อสอบ OMR — จ23202 ภาษาจีนพาเพลิน 6 (ม.3)</h1>
-  <p>รองรับกระดาษ ZipGrade 40 ข้อ (A–E) • ล็อกมุมดำอัตโนมัติ • อ่านรหัสนักเรียน 5 หลัก</p>
+  <h1>📷 ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง</h1>
+  <p>รองรับ ZipGrade 40 / 50 / 60 ข้อ • ตัวเลือก A–E / ก–จ / 1–5 • ส่ง Google Sheets</p>
 </div>
 
 <div class="container">
@@ -208,6 +208,38 @@
   <!-- ==================== TAB 1: SCANNER ==================== -->
   <div id="tab-scan" class="tab-content active">
     <div class="card">
+      <div style="margin-bottom:8px;">
+        <label style="font-size:0.76rem; color:#334155;">📄 แบบฟอร์ม ZipGrade</label>
+        <select id="sheetFormSelect" onchange="switchSheetForm(this.value)" style="font-weight:600; color:#0f172a; border:1.5px solid var(--primary);">
+          <option value="form40">40 ข้อ (5 ตัวเลือก + รหัส 5 หลัก) — ทุกรหัสกระดาษ</option>
+          <option value="form50">50 ข้อ (4 ตัวเลือก) — ทุกรหัสกระดาษ</option>
+          <option value="form60">60 ข้อ (4 ตัวเลือก) — ทุกรหัสกระดาษ</option>
+        </select>
+      </div>
+      <div class="row-grid" style="margin-bottom:8px;">
+        <div>
+          <label style="font-size:0.76rem; color:#334155;">🔢 จำนวนตัวเลือก (สูงสุด 5)</label>
+          <select id="choiceCountSelect" onchange="saveChoiceCount(this.value)" style="font-weight:600; color:#0f172a;">
+            <option value="2">2 ตัวเลือก</option>
+            <option value="3">3 ตัวเลือก</option>
+            <option value="4">4 ตัวเลือก</option>
+            <option value="5">5 ตัวเลือก</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:0.76rem; color:#334155;">🔤 รูปแบบตัวเลือก</label>
+          <select id="choiceStyleSelect" onchange="switchChoiceStyle(this.value)" style="font-weight:600; color:#0f172a;">
+            <option value="AE">A–E (อังกฤษ/ทั่วไป)</option>
+            <option value="TH">ก–จ (ไทย/สังคม/วิทย์)</option>
+            <option value="15">1–5 (คณิต/ตัวเลข)</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:0.76rem; color:#334155;">📚 รหัสวิชา / ชื่อวิชา</label>
+        <input type="text" id="subjectInput" placeholder="เช่น จ23202, ท21101, ค21101" oninput="saveSubjectName(this.value)">
+      </div>
+
       <div class="roster-status">
         <span id="rosterInfo">กำลังโหลดรายชื่อนักเรียน...</span>
         <button onclick="fetchRosterFromSheets(true)" style="border:none; background:none; color:var(--primary); cursor:pointer; font-size:0.75rem; font-weight:600;">🔄 อัปเดตรายชื่อ</button>
@@ -220,7 +252,11 @@
         </label>
         <label class="toggle-row">
           <input type="checkbox" id="autoQueueToggle">
-          <span><strong>บันทึกลงคิวอัตโนมัติ:</strong> เก็บคะแนนทันทีเมื่อจับคู่ชื่อได้และไม่ฝนซ้ำ</span>
+          <span><strong>บันทึกลงคิวอัตโนมัติ:</strong> เก็บคะแนนทันทีเมื่อสแกนเสร็จและไม่ฝนซ้ำ</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="allowUnmatchedToggle" checked>
+          <span><strong>ตรวจข้ามรหัส/ไม่บังคับตรงรายชื่อ:</strong> สแกนและบันทึกได้ทันทีแม้รหัสกระดาษหรือรหัสนักเรียนไม่ตรงกับระบบ</span>
         </label>
         <label class="toggle-row key-mode" id="keyModeRow" style="display:none;">
           <input type="checkbox" id="scanAsKeyToggle" onchange="onKeyModeToggle()">
@@ -269,26 +305,31 @@
       <div id="alignStatus"></div>
       <div id="matchBanner" class="match-box match-ok"></div>
 
-      <div class="row-grid-3">
+      <div class="row-grid" style="margin-bottom:8px;">
         <div>
-          <label>รหัสนักเรียน (อ่านอัตโนมัติ)</label>
-          <input type="text" id="stuIdInput" placeholder="5 หลัก" oninput="onManualIdInput()">
-        </div>
-        <div>
-          <label>ห้อง</label>
-          <select id="stuRoom" onchange="onManualRoomOrNoChange()">
-            <option value="">-- ไม่ระบุ --</option>
-            <option value="ม.3/1">ม.3/1</option><option value="ม.3/2">ม.3/2</option>
-            <option value="ม.3/3">ม.3/3</option><option value="ม.3/4">ม.3/4</option>
-            <option value="ม.3/5">ม.3/5</option><option value="ม.3/6">ม.3/6</option>
-            <option value="ม.3/7">ม.3/7</option><option value="ม.3/8">ม.3/8</option>
-            <option value="ม.3/9">ม.3/9</option><option value="ม.3/10">ม.3/10</option>
-            <option value="ม.3/11">ม.3/11</option><option value="ม.3/12">ม.3/12</option>
+          <label>ระดับชั้น (ม.1–ม.6)</label>
+          <select id="stuGrade" onchange="onGradeChange()">
+            <option value="ม.1">ม.1</option>
+            <option value="ม.2">ม.2</option>
+            <option value="ม.3" selected>ม.3</option>
+            <option value="ม.4">ม.4</option>
+            <option value="ม.5">ม.5</option>
+            <option value="ม.6">ม.6</option>
           </select>
         </div>
         <div>
+          <label>ห้อง</label>
+          <select id="stuRoom" onchange="onManualRoomOrNoChange()"></select>
+        </div>
+      </div>
+      <div class="row-grid" style="margin-bottom:8px;">
+        <div>
           <label>เลขที่</label>
           <input type="number" id="stuNo" min="1" max="59" placeholder="1–59" oninput="onManualRoomOrNoChange()">
+        </div>
+        <div>
+          <label>รหัสนักเรียน (อ่านอัตโนมัติ)</label>
+          <input type="text" id="stuIdInput" placeholder="5 หลัก" oninput="onManualIdInput()">
         </div>
       </div>
 
@@ -352,6 +393,25 @@
       <p style="font-size:0.76rem; color:#64748b; margin:4px 0 10px;">
         ค่าเริ่มต้นโหลดเฉลย 40 ข้อจากภาพใบคำตอบต้นฉบับให้แล้ว สามารถแก้ทีละข้อ หรือกดสแกนใบเฉลยใหม่ได้ทันที
       </p>
+      <div class="row-grid" style="margin-bottom:10px;">
+        <div>
+          <label style="font-size:0.76rem; color:#334155;">🔢 จำนวนตัวเลือก (2–5)</label>
+          <select id="choiceCountSelectKey" onchange="saveChoiceCount(this.value)" style="font-weight:600; color:#0f172a;">
+            <option value="2">2 ตัวเลือก</option>
+            <option value="3">3 ตัวเลือก</option>
+            <option value="4">4 ตัวเลือก</option>
+            <option value="5">5 ตัวเลือก</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:0.76rem; color:#334155;">🔤 รูปแบบตัวเลือก</label>
+          <select id="choiceStyleSelectKey" onchange="switchChoiceStyle(this.value)" style="font-weight:600; color:#0f172a;">
+            <option value="AE">A–E (อังกฤษ/ทั่วไป)</option>
+            <option value="TH">ก–จ (ไทย/สังคม/วิทย์)</option>
+            <option value="15">1–5 (คณิต/ตัวเลข)</option>
+          </select>
+        </div>
+      </div>
       <div class="btn-row" style="margin-bottom:12px;">
         <button class="btn btn-amber btn-sm" onclick="startScanKeyMode()">📷 สแกนใบเฉลยจากกล้อง/รูป</button>
         <button class="btn btn-outline btn-sm" onclick="resetDefaultKey()">↺ คืนค่าเฉลยเริ่มต้น</button>
@@ -363,19 +423,21 @@
     <div class="card">
       <strong>⚖️ ตั้งค่าจำนวนข้อที่ตรวจ &amp; คะแนนเต็ม</strong>
       <p style="font-size:0.74rem; color:#64748b; margin:4px 0 10px;">
-        ใช้กระดาษ 40 ข้อแผ่นเดิมตรวจข้อสอบที่มี 20, 30 หรือ 40 ข้อได้ทันที (ข้อที่เกินจะถูกข้ามและไม่ขึ้นแจ้งเตือน)
+        ตั้งค่าจำนวนข้อได้ตั้งแต่ 1–60 ข้อ (20 / 30 / 40 / 50 / 60 ข้อ) โดยกระดาษ ZipGrade รุ่นนี้สแกนอัตโนมัติข้อ 1–40 และข้อ 41–60 แตะเลือกคำตอบเพิ่มได้ทันที
       </p>
       <div class="row-grid">
         <div>
-          <label>จำนวนข้อที่ใช้ตรวจจริง (1–40 ข้อ)</label>
-          <input type="number" id="activeQInput" min="1" max="40" value="40" onchange="saveActiveQCount(this.value)">
+          <label>จำนวนข้อที่ใช้ตรวจจริง (1–60 ข้อ)</label>
+          <input type="number" id="activeQInput" min="1" max="60" value="40" onchange="saveActiveQCount(this.value)">
         </div>
         <div>
           <label>เลือกด่วน</label>
-          <div class="btn-row">
-            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(20)">20 ข้อ</button>
-            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(30)">30 ข้อ</button>
-            <button type="button" class="btn btn-outline btn-sm" style="padding:7px 4px; font-size:0.75rem;" onclick="saveActiveQCount(40)">40 ข้อ</button>
+          <div class="btn-row" style="flex-wrap:wrap; gap:4px;">
+            <button type="button" class="btn btn-outline btn-sm" style="padding:6px 4px; font-size:0.72rem;" onclick="saveActiveQCount(20)">20</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:6px 4px; font-size:0.72rem;" onclick="saveActiveQCount(30)">30</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:6px 4px; font-size:0.72rem;" onclick="saveActiveQCount(40)">40</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:6px 4px; font-size:0.72rem;" onclick="saveActiveQCount(50)">50</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:6px 4px; font-size:0.72rem;" onclick="saveActiveQCount(60)">60</button>
           </div>
         </div>
       </div>
@@ -383,6 +445,8 @@
         <div>
           <label>คะแนนเต็มปรนัย (คะแนนสุทธิ)</label>
           <select id="fullScoreSelect" onchange="saveScoreSettings()">
+            <option value="60">60 คะแนน</option>
+            <option value="50">50 คะแนน</option>
             <option value="40">40 คะแนน</option>
             <option value="30">30 คะแนน</option>
             <option value="20">20 คะแนน</option>
@@ -483,7 +547,8 @@
 
   // ==================== CANONICAL SHEET COORDINATES (CALIBRATED TO ZIPGRADE 40Q) ====================
   // Outer 4 fiducial corners map to (40,40), (760,40), (760,1034), (40,1034) on 800 x 1074 canvas
-  const TOTAL_Q = 40;
+  const TOTAL_Q = 60;
+  const SCANNABLE_Q = 40;
   const CANON_W = 800, CANON_H = 1074;
   const ANCHOR_SPAN_W = 720, ANCHOR_SPAN_H = 994;
   const EXPECTED_ASPECT = ANCHOR_SPAN_H / ANCHOR_SPAN_W; // ~1.3806
@@ -495,18 +560,137 @@
     { x: 40,  y: 1034 }   // BL
   ];
 
-  const CHOICES = ['A', 'B', 'C', 'D', 'E'];
+  const SHEET_FORMS = {
+    form40: {
+      id: 'form40',
+      label: 'จ23202 (0805 • 40 ข้อ A–E)',
+      choices: ['A', 'B', 'C', 'D', 'E'],
+      scannableQ: 40,
+      defaultQ: 40,
+      hasIdGrid: true,
+      keyStorage: 'omr_j23202_key_v2'
+    },
+    form50: {
+      id: 'form50',
+      label: 'E21102 (0580 • 50 ข้อ A–D)',
+      choices: ['A', 'B', 'C', 'D'],
+      scannableQ: 50,
+      defaultQ: 50,
+      hasIdGrid: false,
+      keyStorage: 'omr_e21102_key_v1'
+    },
+    form60: {
+      id: 'form60',
+      label: 'E21101 (0470 • 60 ข้อ A–D)',
+      choices: ['A', 'B', 'C', 'D'],
+      scannableQ: 60,
+      defaultQ: 60,
+      hasIdGrid: false,
+      keyStorage: 'omr_e21101_key_v1'
+    }
+  };
 
-  // เฉลย 40 ข้อที่อ่านได้จากภาพใบคำตอบต้นฉบับที่แนบมา
-  const DEFAULT_KEY = [
+  let currentFormId = localStorage.getItem('omr_active_sheet_form') || 'form40';
+  if (!SHEET_FORMS[currentFormId]) currentFormId = 'form40';
+
+  const ALL_CANON_CHOICES = ['A', 'B', 'C', 'D', 'E'];
+  const CHOICE_STYLES = {
+    AE: { id: 'AE', name: 'A–E', labels: ['A', 'B', 'C', 'D', 'E'] },
+    TH: { id: 'TH', name: 'ก–จ', labels: ['ก', 'ข', 'ค', 'ง', 'จ'] },
+    '15': { id: '15', name: '1–5', labels: ['1', '2', '3', '4', '5'] }
+  };
+  let currentChoiceStyle = localStorage.getItem('omr_central_choice_style') || 'AE';
+  if (!CHOICE_STYLES[currentChoiceStyle]) currentChoiceStyle = 'AE';
+  let activeChoiceCount = Math.min(5, Math.max(2, Number(localStorage.getItem('omr_central_choice_count')) || SHEET_FORMS[currentFormId].choices.length));
+
+  function getActiveForm() { return SHEET_FORMS[currentFormId]; }
+  function getScannableChoicesCount() { return getActiveForm().choices.length; }
+  function getChoices() { return ALL_CANON_CHOICES.slice(0, activeChoiceCount); }
+  function getScannableQ() { return getActiveForm().scannableQ; }
+  function getChoiceDisplayLabels(styleId = currentChoiceStyle) {
+    const st = CHOICE_STYLES[styleId] || CHOICE_STYLES.AE;
+    return st.labels.slice(0, activeChoiceCount);
+  }
+  function formatChoiceLabel(canonCh, styleId = currentChoiceStyle) {
+    if (!canonCh) return '';
+    const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(String(canonCh).toUpperCase());
+    if (idx < 0) return String(canonCh);
+    const st = CHOICE_STYLES[styleId] || CHOICE_STYLES.AE;
+    return st.labels[idx] || String(canonCh);
+  }
+  function getChoiceRangeText(styleId = currentChoiceStyle) {
+    const lbls = getChoiceDisplayLabels(styleId);
+    return `${lbls[0]}–${lbls[lbls.length - 1]}`;
+  }
+
+  // เฉลยเริ่มต้น 40 ข้อของใบ จ23202 (0805)
+  const DEFAULT_KEY_40 = [
     'D', 'A', 'B', 'A', 'B', 'A', 'A', 'D', 'B', 'A', // ข้อ 1–10
     'B', 'A', 'D', 'C', 'B', 'C', 'A', 'D', 'A', 'B', // ข้อ 11–20
     'D', 'C', 'D', 'A', 'C', 'B', 'A', 'D', 'A', 'B', // ข้อ 21–30
-    'A', 'D', 'B', 'B', 'B', 'C', 'A', 'D', 'A', 'B'  // ข้อ 31–40
+    'A', 'D', 'B', 'B', 'B', 'C', 'A', 'D', 'A', 'B', // ข้อ 31–40
+    '',  '',  '',  '',  '',  '',  '',  '',  '',  '',  // ข้อ 41–50
+    '',  '',  '',  '',  '',  '',  '',  '',  '',  ''   // ข้อ 51–60
   ];
+  const DEFAULT_KEY_50 = Array(TOTAL_Q).fill('');
 
-  // พิกัดศูนย์กลางวงกลมคำตอบแต่ละข้อ (qIdx: 0..39, cIdx: 0..4) บนภาพ 800 x 1074
+  function getDefaultKeyForForm(fid = currentFormId) {
+    return fid === 'form40' ? [...DEFAULT_KEY_40] : [...DEFAULT_KEY_50];
+  }
+
+  function loadAnswerKeyForForm(fid = currentFormId) {
+    const form = SHEET_FORMS[fid];
+    let k = safeJsonParse(localStorage.getItem(form.keyStorage), getDefaultKeyForForm(fid));
+    if (!Array.isArray(k)) k = getDefaultKeyForForm(fid);
+    while (k.length < TOTAL_Q) k.push('');
+    return k;
+  }
+
+  // พิกัดศูนย์กลางวงกลมคำตอบแต่ละข้อบนภาพ 800 x 1074 แยกตามแบบฟอร์ม
   function getAnsPos(qIdx, cIdx) {
+    if (currentFormId === 'form60') {
+      // แบบฟอร์ม 60 ข้อ E21101 (0470) — 4 คอลัมน์, 4 ตัวเลือก A–D (max_err 0.30px)
+      const colX0 = [130.53, 291.50, 452.00, 613.00];
+      let col = 0, y = 209.09;
+      if (qIdx < 9) {         // ข้อ 1–9 (คอลัมน์ 1 บน)
+        col = 0; y = 209.09 + qIdx * 41.24;
+      } else if (qIdx < 19) { // ข้อ 10–19 (คอลัมน์ 1 ล่าง)
+        col = 0; y = 625.89 + (qIdx - 9) * 41.24;
+      } else if (qIdx < 28) { // ข้อ 20–28 (คอลัมน์ 2 บน)
+        col = 1; y = 209.09 + (qIdx - 19) * 41.24;
+      } else if (qIdx < 38) { // ข้อ 29–38 (คอลัมน์ 2 ล่าง)
+        col = 1; y = 625.89 + (qIdx - 28) * 41.24;
+      } else if (qIdx < 47) { // ข้อ 39–47 (คอลัมน์ 3 บน)
+        col = 2; y = 209.09 + (qIdx - 38) * 41.24;
+      } else if (qIdx < 57) { // ข้อ 48–57 (คอลัมน์ 3 ล่าง)
+        col = 2; y = 625.89 + (qIdx - 47) * 41.24;
+      } else {                // ข้อ 58–60 (คอลัมน์ 4 บน)
+        col = 3; y = 209.09 + (qIdx - 57) * 41.24;
+      }
+      return { x: colX0[col] + cIdx * 30.93, y, r: 13.0 };
+    }
+
+    if (currentFormId === 'form50') {
+      // แบบฟอร์ม 50 ข้อ E21102 (0580) — 3 คอลัมน์, 4 ตัวเลือก A–D (max_err 0.41px)
+      const colX0 = [137.1, 314.0, 491.0];
+      let col = 0, y = 224.74;
+      if (qIdx < 8) {         // ข้อ 1–8 (คอลัมน์ 1 บน)
+        col = 0; y = 224.74 + qIdx * 45.28;
+      } else if (qIdx < 17) { // ข้อ 9–17 (คอลัมน์ 1 ล่าง)
+        col = 0; y = 634.29 + (qIdx - 8) * 45.31;
+      } else if (qIdx < 25) { // ข้อ 18–25 (คอลัมน์ 2 บน)
+        col = 1; y = 224.74 + (qIdx - 17) * 45.28;
+      } else if (qIdx < 34) { // ข้อ 26–34 (คอลัมน์ 2 ล่าง)
+        col = 1; y = 634.29 + (qIdx - 25) * 45.31;
+      } else if (qIdx < 42) { // ข้อ 35–42 (คอลัมน์ 3 บน)
+        col = 2; y = 224.74 + (qIdx - 34) * 45.28;
+      } else {                // ข้อ 43–50 (คอลัมน์ 3 ล่าง)
+        col = 2; y = 634.29 + (qIdx - 42) * 45.31;
+      }
+      return { x: colX0[col] + cIdx * 34.0, y, r: 14.0 };
+    }
+
+    // แบบฟอร์ม 40 ข้อ จ23202 (0805) — 3 คอลัมน์, 5 ตัวเลือก A–E
     if (qIdx < 9) {         // ข้อ 1–9 (คอลัมน์ 1 บน)
       return { x: 133.4 + cIdx * 33.20, y: 217.9 + qIdx * 44.24, r: 13.5 };
     } else if (qIdx < 17) { // ข้อ 10–17 (คอลัมน์ 1 ล่าง)
@@ -530,11 +714,12 @@
   }
 
   // ==================== STATE ====================
-  let answerKey = safeJsonParse(localStorage.getItem('omr_j23202_key_v2'), [...DEFAULT_KEY]);
-  if (!Array.isArray(answerKey) || answerKey.length !== TOTAL_Q) answerKey = [...DEFAULT_KEY];
+  let answerKey = loadAnswerKeyForForm(currentFormId);
 
   let activeQCount = Math.min(TOTAL_Q, Math.max(1, Number(localStorage.getItem('omr_j23202_active_q')) || 40));
   let fullScoreMax = Number(localStorage.getItem('omr_j23202_fullscore')) || 20;
+  let currentSubject = localStorage.getItem('omr_central_subject') || 'จ23202';
+  let currentGrade = localStorage.getItem('omr_central_grade') || 'ม.3';
   let queue = safeJsonParse(localStorage.getItem('omr_j23202_queue'), []);
   let rosterData = safeJsonParse(localStorage.getItem('omr_j23202_roster'), []);
   let currentAnswers = Array(TOTAL_Q).fill('');
@@ -585,6 +770,11 @@
   }
 
   window.onload = () => {
+    document.getElementById('sheetFormSelect').value = currentFormId;
+    syncChoiceStyleSelectors();
+    document.getElementById('subjectInput').value = currentSubject;
+    document.getElementById('stuGrade').value = currentGrade;
+    populateRoomOptions(currentGrade, '');
     document.getElementById('activeQInput').value = String(activeQCount);
     document.getElementById('fullScoreSelect').value = String(fullScoreMax);
     syncActiveQLabels();
@@ -608,11 +798,122 @@
     fetchRosterFromSheets(true);
   }
 
+  function switchSheetForm(formId) {
+    if (!SHEET_FORMS[formId]) return;
+    currentFormId = formId;
+    safeSetStorage('omr_active_sheet_form', currentFormId);
+    const form = getActiveForm();
+    answerKey = loadAnswerKeyForForm(currentFormId);
+    activeQCount = form.defaultQ;
+    activeChoiceCount = form.choices.length;
+    document.getElementById('activeQInput').value = String(activeQCount);
+    safeSetStorage('omr_j23202_active_q', String(activeQCount));
+    safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+    syncActiveQLabels();
+    renderKeyEditor();
+    updateScorePreviewEx();
+    resetCamera();
+    showToast(`📄 สลับเป็น ${form.label} เรียบร้อยแล้ว`);
+  }
+
+  function syncChoiceStyleSelectors() {
+    const n = activeChoiceCount;
+    const aeEnd = CHOICE_STYLES.AE.labels[n - 1];
+    const thEnd = CHOICE_STYLES.TH.labels[n - 1];
+    const numEnd = CHOICE_STYLES['15'].labels[n - 1];
+    const labelsMap = {
+      AE: `A–${aeEnd} (อังกฤษ/ทั่วไป)`,
+      TH: `ก–${thEnd} (ไทย/สังคม/วิทย์)`,
+      '15': `1–${numEnd} (คณิต/ตัวเลข)`
+    };
+    ['choiceStyleSelect', 'choiceStyleSelectKey'].forEach(id => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      Array.from(sel.options).forEach(opt => {
+        if (labelsMap[opt.value]) opt.textContent = labelsMap[opt.value];
+      });
+      sel.value = currentChoiceStyle;
+    });
+    ['choiceCountSelect', 'choiceCountSelectKey'].forEach(id => {
+      const sel = document.getElementById(id);
+      if (sel) sel.value = String(activeChoiceCount);
+    });
+  }
+
+  function saveChoiceCount(val) {
+    const num = Math.min(5, Math.max(2, parseInt(val, 10) || 4));
+    activeChoiceCount = num;
+    safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+    syncActiveQLabels();
+    renderKeyEditor();
+    if (document.getElementById('resultBox').style.display !== 'none') renderAnsEditor();
+    showToast(`🔢 ตั้งค่าจำนวนตัวเลือกเป็น ${activeChoiceCount} ตัวเลือก (${getChoiceRangeText()}) แล้ว`);
+  }
+
+  function switchChoiceStyle(styleId) {
+    if (!CHOICE_STYLES[styleId]) return;
+    currentChoiceStyle = styleId;
+    safeSetStorage('omr_central_choice_style', currentChoiceStyle);
+    syncChoiceStyleSelectors();
+    syncActiveQLabels();
+    renderKeyEditor();
+    if (document.getElementById('resultBox').style.display !== 'none') renderAnsEditor();
+    showToast(`🔤 เปลี่ยนรูปแบบตัวเลือกเป็น ${getChoiceRangeText()} เรียบร้อยแล้ว`);
+  }
+
   function syncActiveQLabels() {
+    const form = getActiveForm();
+    syncChoiceStyleSelectors();
     const kt = document.getElementById('keyCardTitle');
-    if (kt) kt.textContent = `🔑 ตั้งค่าเฉลย จ23202 (${activeQCount} ข้อ • A–E)`;
+    if (kt) kt.textContent = `🔑 ตั้งค่าเฉลย ${form.label.split(' ')[0]} (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
     const st = document.getElementById('scoreBannerTitle');
-    if (st) st.textContent = `คะแนนปรนัย (${activeQCount} ข้อ)`;
+    if (st) st.textContent = `คะแนนปรนัย (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
+  }
+
+  function saveSubjectName(val) {
+    currentSubject = (val || '').trim();
+    safeSetStorage('omr_central_subject', currentSubject);
+  }
+
+  function populateRoomOptions(grade, selectedRoom = '') {
+    const sel = document.getElementById('stuRoom');
+    if (!sel) return;
+    const roomsSet = new Set();
+    for (let i = 1; i <= 14; i++) roomsSet.add(`${grade}/${i}`);
+    rosterData.forEach(s => {
+      if (s.room && s.room.startsWith(grade + '/')) roomsSet.add(s.room);
+    });
+    const sortedRooms = Array.from(roomsSet).sort((a, b) => {
+      const na = parseInt(a.split('/')[1], 10) || 0;
+      const nb = parseInt(b.split('/')[1], 10) || 0;
+      return na - nb;
+    });
+    sel.innerHTML = '<option value="">-- ไม่ระบุ --</option>';
+    sortedRooms.forEach(rm => {
+      const opt = document.createElement('option');
+      opt.value = rm; opt.textContent = rm;
+      sel.appendChild(opt);
+    });
+    if (selectedRoom && sortedRooms.includes(selectedRoom)) sel.value = selectedRoom;
+  }
+
+  function onGradeChange() {
+    currentGrade = document.getElementById('stuGrade').value || 'ม.3';
+    safeSetStorage('omr_central_grade', currentGrade);
+    populateRoomOptions(currentGrade, '');
+    populateStudentDropdown('', '');
+  }
+
+  function setGradeAndRoom(roomStr) {
+    if (!roomStr) return;
+    const m = String(roomStr).match(/^(ม\.[1-6])\//);
+    if (m) {
+      currentGrade = m[1];
+      safeSetStorage('omr_central_grade', currentGrade);
+      document.getElementById('stuGrade').value = currentGrade;
+      populateRoomOptions(currentGrade, roomStr);
+    }
+    document.getElementById('stuRoom').value = roomStr;
   }
 
   function saveActiveQCount(val) {
@@ -711,7 +1012,7 @@
     const idVal = document.getElementById('stuIdInput').value.trim();
     const matchedStu = matchStudentById(idVal);
     if (matchedStu) {
-      document.getElementById('stuRoom').value = matchedStu.room;
+      setGradeAndRoom(matchedStu.room);
       document.getElementById('stuNo').value = matchedStu.no;
       populateStudentDropdown(matchedStu.room, matchedStu.no);
     } else {
@@ -793,8 +1094,8 @@
     } else {
       banner.className = 'match-box match-warn';
       banner.innerHTML = idVal
-        ? `⚠️ อ่านรหัสนักเรียนได้ <strong>${idVal}</strong> แต่ไม่พบในชีตรายชื่อ — เลือกห้องและชื่อนักเรียนด้านล่าง`
-        : `ℹ️ ไม่พบรหัสนักเรียนที่ฝนไว้ — กรุณาเลือกห้องและชื่อนักเรียนด้านล่าง`;
+        ? `ℹ️ อ่านรหัสได้ <strong>${idVal}</strong> (ไม่ตรงกับรายชื่อในชีต) — สามารถกดบันทึกคะแนนได้เลย หรือเลือกชื่อด้านล่าง`
+        : `ℹ️ ตรวจคำตอบเรียบร้อย (ไม่พบรหัสในกระดาษ) — เลือกห้อง/ชื่อ หรือกดบันทึกคะแนนได้เลย`;
     }
   }
 
@@ -1347,6 +1648,11 @@
       }
       return c > 0 ? s / c : 255;
     };
+    if (currentFormId === 'form50') {
+      const botDark = meanPatch(400, 1034, 9);
+      const topDark = meanPatch(400, 40, 9);
+      return (topDark + 25 < botDark);
+    }
     const botDark = (meanPatch(292, 1034, 8) + meanPatch(508, 1034, 8)) / 2;
     const topDark = (meanPatch(292, 40, 8) + meanPatch(508, 40, 8)) / 2;
     return (topDark + 25 < botDark);
@@ -1474,25 +1780,31 @@
     const outImg = new ImageData(warpedRgba, CANON_W, CANON_H);
     pctx.putImageData(outImg, 0, 0);
 
-    // อ่านรหัสนักเรียน 5 หลัก (มุมขวาล่าง)
+    const form = getActiveForm();
+    const formChoices = ALL_CANON_CHOICES.slice(0, Math.min(activeChoiceCount, form.choices.length));
+
+    // อ่านรหัสนักเรียน 5 หลัก (เฉพาะแบบฟอร์มที่มีตารางรหัสนักเรียน)
     const idDigits = [];
     let idDouble = false;
     const idOverlays = [];
-    for (let col = 0; col < 5; col++) {
-      const res = evalBubbleGroup(ink, Array.from({ length: 10 }, (_, d) => getIdPos(col, d)), 0.19, 0.28);
-      idDigits.push(res.selectedIdx >= 0 ? String(res.selectedIdx) : '');
-      if (res.isDouble) idDouble = true;
-      idOverlays.push(res);
+    if (form.hasIdGrid) {
+      for (let col = 0; col < 5; col++) {
+        const res = evalBubbleGroup(ink, Array.from({ length: 10 }, (_, d) => getIdPos(col, d)), 0.19, 0.28);
+        idDigits.push(res.selectedIdx >= 0 ? String(res.selectedIdx) : '');
+        if (res.isDouble) idDouble = true;
+        idOverlays.push(res);
+      }
     }
     const detectedStuId = idDigits.some(Boolean) ? idDigits.join('') : '';
 
-    // อ่านคำตอบตามจำนวนข้อที่ตั้งไว้ (1..activeQCount)
+    // อ่านคำตอบตามจำนวนข้อที่ตั้งไว้ (1..scanLimit)
     currentAnswers = Array(TOTAL_Q).fill('');
     currentDoubles = Array(TOTAL_Q).fill(false);
     const ansOverlays = [];
-    for (let q = 0; q < activeQCount; q++) {
-      const qRes = evalBubbleGroup(ink, Array.from({ length: 5 }, (_, c) => getAnsPos(q, c)));
-      currentAnswers[q] = qRes.selectedIdx >= 0 ? CHOICES[qRes.selectedIdx] : '';
+    const scanLimit = Math.min(activeQCount, form.scannableQ);
+    for (let q = 0; q < scanLimit; q++) {
+      const qRes = evalBubbleGroup(ink, Array.from({ length: formChoices.length }, (_, c) => getAnsPos(q, c)));
+      currentAnswers[q] = qRes.selectedIdx >= 0 ? formChoices[qRes.selectedIdx] : '';
       currentDoubles[q] = qRes.isDouble;
       ansOverlays.push(qRes);
     }
@@ -1500,12 +1812,12 @@
     // ถ้าอยู่ใน "โหมดสแกนใบเฉลย" ให้บันทึกคำตอบที่อ่านได้เป็นเฉลยทันที
     const isKeyMode = document.getElementById('scanAsKeyToggle').checked;
     if (isKeyMode) {
-      const activeSlice = currentAnswers.slice(0, activeQCount);
+      const activeSlice = currentAnswers.slice(0, scanLimit);
       const filledCount = activeSlice.filter(Boolean).length;
-      for (let q = 0; q < activeQCount; q++) {
+      for (let q = 0; q < scanLimit; q++) {
         if (currentAnswers[q]) answerKey[q] = currentAnswers[q];
       }
-      safeSetStorage('omr_j23202_key_v2', JSON.stringify(answerKey));
+      safeSetStorage(form.keyStorage, JSON.stringify(answerKey));
       renderKeyEditor();
       document.getElementById('scanAsKeyToggle').checked = false;
       document.getElementById('keyModeRow').style.display = 'none';
@@ -1528,9 +1840,9 @@
         drawRing(res.measured[res.selectedIdx], res.isDouble ? '#f59e0b' : '#2563eb', 4, 3);
       }
     });
-    for (let q = 0; q < activeQCount; q++) {
-      const keyIdx = CHOICES.indexOf(answerKey[q]);
-      const selIdx = CHOICES.indexOf(currentAnswers[q]);
+    for (let q = 0; q < scanLimit; q++) {
+      const keyIdx = formChoices.indexOf(answerKey[q]);
+      const selIdx = formChoices.indexOf(currentAnswers[q]);
       const ms = ansOverlays[q].measured;
       if (keyIdx >= 0) drawRing(ms[keyIdx], '#16a34a', 4, 3);
       if (selIdx >= 0 && selIdx !== keyIdx) drawRing(ms[selIdx], '#dc2626', 4, 3);
@@ -1559,7 +1871,7 @@
     let matched = false;
     const stuById = matchStudentById(detectedStuId);
     if (stuById) {
-      document.getElementById('stuRoom').value = stuById.room;
+      setGradeAndRoom(stuById.room);
       document.getElementById('stuNo').value = stuById.no;
       matched = populateStudentDropdown(stuById.room, stuById.no);
     } else {
@@ -1576,12 +1888,19 @@
     if (dblQs.length > 0) warns.push(`ฝนซ้ำข้อ ${dblQs.join(',')}`);
     const blankCount = currentAnswers.slice(0, activeQCount).filter(a => !a).length;
     if (blankCount > 0) warns.push(`ไม่ฝนคำตอบ ${blankCount} ข้อ`);
+    if (activeQCount > form.scannableQ) {
+      warns.push(`ข้อ ${form.scannableQ + 1}–${activeQCount} แตะเลือกคำตอบเพิ่มด้านล่าง`);
+    }
+    if (activeChoiceCount > form.choices.length) {
+      warns.push(`แบบฟอร์มนี้สแกนอัตโนมัติได้ ${form.choices.length} ตัวเลือก (ตัวเลือก ${formatChoiceLabel(ALL_CANON_CHOICES[activeChoiceCount - 1])} แตะเลือกเพิ่มได้)`);
+    }
     document.getElementById('warnSummary').textContent = warns.length > 0 ? `⚠️ ตรวจพบ: ${warns.join(' • ')}` : '';
 
     if (isKeyMode) return;
 
     const autoOn = document.getElementById('autoQueueToggle').checked;
-    if (autoOn && matched && dblQs.length === 0 && !idDouble) {
+    const allowUnmatched = document.getElementById('allowUnmatchedToggle').checked;
+    if (autoOn && (matched || allowUnmatched) && dblQs.length === 0 && !idDouble) {
       playBeep(940, 110);
       saveToLocalQueue(true);
       autoResetTimer = setTimeout(() => resetCamera(), 1200);
@@ -1643,8 +1962,8 @@
       const cls = currentDoubles[i] ? 'dbl' : (isCorrect ? 'correct' : 'wrong');
       const row = document.createElement('div');
       row.className = `ans-row ${cls}`;
-      const btns = CHOICES.map(ch =>
-        `<button class="c-btn ${currentAnswers[i] === ch ? 'selected' : ''}" onclick="setManualAns(${i}, '${ch}')">${ch}</button>`
+      const btns = getChoices().map(ch =>
+        `<button class="c-btn ${currentAnswers[i] === ch ? 'selected' : ''}" onclick="setManualAns(${i}, '${ch}')">${formatChoiceLabel(ch)}</button>`
       ).join('');
       row.innerHTML = `<span><strong>${i + 1}.</strong>${currentDoubles[i] ? '⚠️' : ''}</span><div class="choice-btns">${btns}</div>`;
       box.appendChild(row);
@@ -1662,34 +1981,42 @@
     const room = document.getElementById('stuRoom').value;
     const val = document.getElementById('stuSelect').value;
 
+    const allowUnmatched = document.getElementById('allowUnmatchedToggle').checked;
     let no = '', stuId = '', name = '', isExtra = false;
-    if (val === '__EXTRA__') {
+    if (val && val !== '__EXTRA__') {
+      const stu = JSON.parse(val);
+      no = String(stu.no); stuId = stu.stuId; name = stu.name;
+    } else {
       no = document.getElementById('extraNo').value.trim() || document.getElementById('stuNo').value.trim();
       stuId = document.getElementById('extraId').value.trim() || document.getElementById('stuIdInput').value.trim();
       name = document.getElementById('extraName').value.trim();
       isExtra = true;
-      if (!room) return showToast('⚠️ กรุณาเลือกห้องเรียนก่อนบันทึก');
-      if (!name) return showToast('⚠️ กรุณากรอกชื่อ-นามสกุลนักเรียนที่ตกหล่น');
-    } else if (val) {
-      const stu = JSON.parse(val);
-      no = String(stu.no); stuId = stu.stuId; name = stu.name;
-    } else {
-      return showToast('⚠️ กรุณาเลือกห้องและชื่อนักเรียนก่อนบันทึก');
+      if (!allowUnmatched) {
+        if (!room) return showToast('⚠️ กรุณาเลือกห้องเรียนก่อนบันทึก');
+        if (!name) return showToast('⚠️ กรุณากรอกชื่อ-นามสกุลนักเรียนก่อนบันทึก');
+      }
+      if (!name) {
+        name = stuId ? `รหัส ${stuId}` : (no ? `เลขที่ ${no}` : `ใบคำตอบ #${queue.length + 1}`);
+      }
     }
 
     const rawScore = calcScore(currentAnswers, activeQCount);
     const scaledScore = calcScaledScore(rawScore, activeQCount);
+    const subjVal = (document.getElementById('subjectInput').value || '').trim() || getActiveForm().label.split(' ')[0];
     const record = {
-      id: Date.now(), room, no, stuId, name, isExtra,
+      id: Date.now(), subject: subjVal, room, no, stuId, name, isExtra,
       score: rawScore,
       totalQ: activeQCount,
+      choiceStyle: getChoiceRangeText(),
       scaledScore,
-      answers: currentAnswers.slice(0, activeQCount)
+      answers: currentAnswers.slice(0, activeQCount).map(ch => formatChoiceLabel(ch))
     };
 
     const dupIdx = queue.findIndex(q =>
-      (stuId && q.stuId && q.stuId === stuId) ||
-      (q.room === room && no && Number(q.no) === Number(no))
+      (q.subject || '') === subjVal && (
+        (stuId && q.stuId && q.stuId === stuId) ||
+        (room && q.room === room && no && Number(q.no) === Number(no))
+      )
     );
     let msg = '';
     if (dupIdx >= 0) {
@@ -1732,7 +2059,7 @@
           <strong>${item.room} เลขที่ ${item.no}</strong> ${item.name}
           ${item.isExtra ? '<span class="tag-extra">ชื่อตกหล่น</span>' : ''}
           <div style="font-size:0.72rem; color:#64748b;">
-            รหัส: ${item.stuId || '-'} | สุทธิ: ${item.scaledScore}/${fullScoreMax}
+            วิชา: ${item.subject || '-'} | รหัส: ${item.stuId || '-'} | สุทธิ: ${item.scaledScore}/${fullScoreMax}
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
@@ -1759,19 +2086,20 @@
 
   function exportQueueCsv() {
     if (queue.length === 0) return;
-    const headers = ['ห้อง', 'เลขที่', 'รหัสนักเรียน', 'ชื่อ-นามสกุล', 'คะแนนดิบ(40)', `คะแนนสุทธิ(${fullScoreMax})`];
-    for (let i = 1; i <= TOTAL_Q; i++) headers.push(`ข้อ ${i}`);
+    const csvQ = Math.max(activeQCount, ...queue.map(it => it.totalQ || (it.answers ? it.answers.length : 40)));
+    const headers = ['วิชา/ชุดข้อสอบ', 'ห้อง', 'เลขที่', 'รหัสนักเรียน', 'ชื่อ-นามสกุล', `คะแนนดิบ(${csvQ})`, `คะแนนสุทธิ(${fullScoreMax})`];
+    for (let i = 1; i <= csvQ; i++) headers.push(`ข้อ ${i}`);
     const rows = [headers];
     queue.forEach(item => {
-      const r = [item.room, item.no, item.stuId || '-', item.name, item.score, item.scaledScore];
-      for (let i = 0; i < TOTAL_Q; i++) r.push(item.answers[i] || '-');
+      const r = [item.subject || '-', item.room, item.no, item.stuId || '-', item.name, item.score, item.scaledScore];
+      for (let i = 0; i < csvQ; i++) r.push(item.answers[i] || '-');
       rows.push(r);
     });
     const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `ผลสอบ_จ23202_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `ผลสอบ_รรจอมทอง_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -1816,8 +2144,8 @@
     for (let i = 0; i < activeQCount; i++) {
       const row = document.createElement('div');
       row.className = 'ans-row';
-      const btns = CHOICES.map(ch =>
-        `<button class="c-btn ${answerKey[i] === ch ? 'selected' : ''}" onclick="setKeyAns(${i}, '${ch}')">${ch}</button>`
+      const btns = getChoices().map(ch =>
+        `<button class="c-btn ${answerKey[i] === ch ? 'selected' : ''}" onclick="setKeyAns(${i}, '${ch}')">${formatChoiceLabel(ch)}</button>`
       ).join('');
       row.innerHTML = `<span><strong>ข้อ ${i + 1}</strong></span><div class="choice-btns">${btns}</div>`;
       box.appendChild(row);
@@ -1830,14 +2158,14 @@
   }
 
   function saveKey() {
-    safeSetStorage('omr_j23202_key_v2', JSON.stringify(answerKey));
-    showToast('✅ บันทึกเฉลย 40 ข้อเรียบร้อยแล้ว');
+    safeSetStorage(getActiveForm().keyStorage, JSON.stringify(answerKey));
+    showToast(`✅ บันทึกเฉลย ${activeQCount} ข้อเรียบร้อยแล้ว`);
   }
 
   function resetDefaultKey() {
     if (confirm('คืนค่าเฉลยเริ่มต้น 40 ข้อจากใบต้นฉบับ?')) {
-      answerKey = [...DEFAULT_KEY];
-      safeSetStorage('omr_j23202_key_v2', JSON.stringify(answerKey));
+      answerKey = getDefaultKeyForForm(currentFormId);
+      safeSetStorage(getActiveForm().keyStorage, JSON.stringify(answerKey));
       renderKeyEditor();
       showToast('↺ คืนค่าเฉลยเริ่มต้นเรียบร้อย');
     }

@@ -7,7 +7,7 @@ function doGet(e) {
   }
 
   return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('ระบบตรวจข้อสอบ OMR - จ23202 ภาษาจีนพาเพลิน 6 (ม.3)')
+    .setTitle('ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -36,26 +36,47 @@ function doPost(e) {
 }
 
 /**
- * ดึงรายชื่อนักเรียนทั้งหมดจากชีต "รายชื่อนักเรียน_ม3" ส่งไปให้หน้าเว็บ
- * โครงสร้างคอลัมน์: [ห้อง, เลขที่, รหัสนักเรียน, ชื่อ-นามสกุล]
+ * ค้นหาชีตรายชื่อนักเรียนทั้งหมด (รองรับทั้ง "รายชื่อนักเรียน" รวมทุกชั้น และ "รายชื่อนักเรียน_ม1" ถึง "รายชื่อนักเรียน_ม6")
+ */
+function getRosterSheets_(ss) {
+  var sheets = ss.getSheets();
+  var matched = [];
+  for (var i = 0; i < sheets.length; i++) {
+    var name = sheets[i].getName();
+    if (name === 'รายชื่อนักเรียน' || /^รายชื่อนักเรียน_ม[1-6]$/.test(name)) {
+      matched.push(sheets[i]);
+    }
+  }
+  return matched;
+}
+
+/**
+ * ดึงรายชื่อนักเรียนทั้งหมด (ม.1–ม.6) ส่งไปให้หน้าเว็บ
+ * โครงสร้างคอลัมน์ในแต่ละชีต: [ห้อง, เลขที่, รหัสนักเรียน, ชื่อ-นามสกุล]
  */
 function getStudentRoster() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('รายชื่อนักเรียน_ม3');
-  if (!sheet) {
-    return { success: false, roster: [], message: 'ไม่พบชีต "รายชื่อนักเรียน_ม3" กรุณานำเข้าไฟล์รายชื่อก่อน' };
+  var rosterSheets = getRosterSheets_(ss);
+  if (rosterSheets.length === 0) {
+    return {
+      success: false,
+      roster: [],
+      message: 'ไม่พบชีตรายชื่อนักเรียน (กรุณาตั้งชื่อชีตเป็น "รายชื่อนักเรียน" หรือ "รายชื่อนักเรียน_ม1"–"รายชื่อนักเรียน_ม6")'
+    };
   }
 
-  var data = sheet.getDataRange().getValues();
   var roster = [];
-  for (var i = 1; i < data.length; i++) {
-    var room = String(data[i][0] || '').trim();
-    var noRaw = String(data[i][1] || '').trim();
-    var no = (noRaw !== '' && !isNaN(Number(noRaw))) ? String(Number(noRaw)) : noRaw;
-    var stuId = String(data[i][2] || '').trim();
-    var name = String(data[i][3] || '').trim();
-    if (room && name) {
-      roster.push({ room: room, no: no, stuId: stuId, name: name });
+  for (var s = 0; s < rosterSheets.length; s++) {
+    var data = rosterSheets[s].getDataRange().getValues();
+    for (var i = 1; i < data.length; i++) {
+      var room = String(data[i][0] || '').trim();
+      var noRaw = String(data[i][1] || '').trim();
+      var no = (noRaw !== '' && !isNaN(Number(noRaw))) ? String(Number(noRaw)) : noRaw;
+      var stuId = String(data[i][2] || '').trim();
+      var name = String(data[i][3] || '').trim();
+      if (room && name) {
+        roster.push({ room: room, no: no, stuId: stuId, name: name });
+      }
     }
   }
   return { success: true, roster: roster };
@@ -63,47 +84,53 @@ function getStudentRoster() {
 
 /**
  * รับข้อมูลคะแนนเป็นชุด (Batch) แล้วบันทึกลง Google Sheets อัตโนมัติ (Smart Upsert)
- * รองรับข้อสอบปรนัย 40 ข้อ (จ23202 ภาษาจีนพาเพลิน 6 ม.3)
+ * รองรับ ม.1–ม.6, หลายรายวิชา, ข้อสอบปรนัยสูงสุด 60 ข้อ
  */
 function saveBatchScores(records) {
   if (!records || records.length === 0) {
     return { success: false, message: 'ไม่มีข้อมูลสำหรับบันทึก' };
   }
 
-  var TOTAL_Q = 40;
+  var MAX_Q = 60;
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheetName = 'ผลสอบ_จ23202_ม3';
+    var sheetName = 'ผลสอบ_ตรวจข้อสอบกลาง';
     var sheet = ss.getSheetByName(sheetName);
+
+    var headers = [
+      'วัน-เวลาที่ส่ง', 'วิชา/ชุดข้อสอบ', 'ห้อง', 'เลขที่', 'รหัสนักเรียน', 'ชื่อ-นามสกุล',
+      'คะแนนดิบ', 'คะแนนสุทธิ'
+    ];
+    for (var qh = 1; qh <= MAX_Q; qh++) {
+      headers.push('ข้อ ' + qh);
+    }
+    headers.push('หมายเหตุ');
 
     if (!sheet) {
       sheet = ss.insertSheet(sheetName);
-      var headers = [
-        'วัน-เวลาที่ส่ง', 'ห้อง', 'เลขที่', 'รหัสนักเรียน', 'ชื่อ-นามสกุล',
-        'คะแนนดิบ (40)', 'คะแนนสุทธิ'
-      ];
-      for (var qh = 1; qh <= TOTAL_Q; qh++) {
-        headers.push('ข้อ ' + qh);
-      }
-      headers.push('หมายเหตุ');
-
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       sheet.getRange(1, 1, 1, headers.length)
         .setFontWeight('bold')
         .setBackground('#1e293b')
         .setFontColor('#ffffff');
       sheet.setFrozenRows(1);
+    } else if (sheet.getLastColumn() < headers.length) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      sheet.getRange(1, 1, 1, headers.length)
+        .setFontWeight('bold')
+        .setBackground('#1e293b')
+        .setFontColor('#ffffff');
     }
 
-    // สร้าง Map จากรายชื่อนักเรียน ทั้งแบบ room|no และแบบ stuId
-    var rosterSheet = ss.getSheetByName('รายชื่อนักเรียน_ม3');
+    // สร้าง Map รายชื่อนักเรียนจากทุกชีตรายชื่อ (ม.1–ม.6)
+    var rosterSheets = getRosterSheets_(ss);
     var rosterByRoomNo = {};
     var rosterById = {};
-    if (rosterSheet) {
-      var rData = rosterSheet.getDataRange().getValues();
+    for (var s = 0; s < rosterSheets.length; s++) {
+      var rData = rosterSheets[s].getDataRange().getValues();
       for (var j = 1; j < rData.length; j++) {
         var rRoom = String(rData[j][0] || '').trim();
         var rNoRaw = String(rData[j][1] || '').trim();
@@ -125,18 +152,19 @@ function saveBatchScores(records) {
       }
     }
 
-    // สร้าง Map แถวเดิมในชีตผลสอบ เพื่อ Smart Upsert (สแกนซ้ำจะอัปเดตแถวเดิม)
+    // สร้าง Map แถวเดิมในชีตผลสอบ แยกตาม วิชา + (stuId หรือ room|no) เพื่อไม่ให้ต่างวิชามาทับกัน
     var existingData = sheet.getDataRange().getValues();
     var existingRowMap = {};
     for (var e = 1; e < existingData.length; e++) {
-      var eRoom = String(existingData[e][1] || '').trim();
-      var eNoRaw = String(existingData[e][2] || '').trim();
-      var eId = String(existingData[e][3] || '').trim();
+      var eSubj = String(existingData[e][1] || '').trim();
+      var eRoom = String(existingData[e][2] || '').trim();
+      var eNoRaw = String(existingData[e][3] || '').trim();
+      var eId = String(existingData[e][4] || '').trim();
       if (eId && eId !== '-') {
-        existingRowMap['ID:' + eId] = e + 1;
+        existingRowMap[eSubj + '|ID:' + eId] = e + 1;
       }
       if (eRoom && eRoom !== '-' && eNoRaw !== '' && !isNaN(Number(eNoRaw))) {
-        existingRowMap['RN:' + eRoom + '|' + Number(eNoRaw)] = e + 1;
+        existingRowMap[eSubj + '|RN:' + eRoom + '|' + Number(eNoRaw)] = e + 1;
       }
     }
 
@@ -145,10 +173,11 @@ function saveBatchScores(records) {
     var appendedKeys = {};
     var extraStudents = [];
     var updatedCount = 0;
-    var noteColIdx = 7 + TOTAL_Q; // 0-based index = 47
+    var noteColIdx = 8 + MAX_Q; // 0-based index = 68
 
     for (var i = 0; i < records.length; i++) {
       var r = records[i];
+      var subject = String(r.subject || 'ไม่ระบุวิชา').trim();
       var room = String(r.room || '').trim();
       var noRaw = String(r.no || '').trim();
       var noNum = (noRaw !== '' && noRaw !== '-' && !isNaN(Number(noRaw))) ? Number(noRaw) : null;
@@ -156,7 +185,6 @@ function saveBatchScores(records) {
       var name = String(r.name || '').trim();
       var isExtra = Boolean(r.isExtra);
 
-      // เติมข้อมูลจาก Roster อัตโนมัติถ้าตรงรหัสนักเรียน หรือตรงห้อง+เลขที่
       if (stuId && stuId !== '-' && rosterById[stuId] && (!name || name === '-')) {
         var mId = rosterById[stuId];
         room = room || mId.room;
@@ -173,17 +201,22 @@ function saveBatchScores(records) {
       }
 
       var noOut = (noNum !== null) ? noNum : (noRaw || '-');
-      var upsertKey = (stuId && stuId !== '-') ? ('ID:' + stuId) : (rnKey ? ('RN:' + rnKey) : null);
+      var upsertKey = (stuId && stuId !== '-')
+        ? (subject + '|ID:' + stuId)
+        : (rnKey ? (subject + '|RN:' + rnKey) : null);
 
       var ans = r.answers || [];
       var rawScore = Number(r.score) || 0;
       var scaledScore = (r.scaledScore !== undefined && r.scaledScore !== null && r.scaledScore !== '')
         ? Number(r.scaledScore)
         : rawScore;
-      var note = isExtra ? 'ชื่อตกหล่น/เพิ่มเอง' : 'อัตโนมัติ';
+      var styleLbl = r.choiceStyle ? (' • ' + r.choiceStyle) : '';
+      var totalQLbl = r.totalQ ? (' (' + r.totalQ + ' ข้อ' + styleLbl + ')') : (r.choiceStyle ? (' (' + r.choiceStyle + ')') : '');
+      var note = (isExtra ? 'ชื่อตกหล่น/เพิ่มเอง' : 'อัตโนมัติ') + totalQLbl;
 
       var row = [
         now,
+        subject,
         room || '-',
         noOut,
         stuId || '-',
@@ -191,24 +224,24 @@ function saveBatchScores(records) {
         rawScore,
         scaledScore
       ];
-      for (var q = 0; q < TOTAL_Q; q++) {
+      for (var q = 0; q < MAX_Q; q++) {
         row.push(ans[q] || '-');
       }
       row.push(note);
 
       var existingRow = null;
-      if (stuId && stuId !== '-' && existingRowMap['ID:' + stuId]) {
-        existingRow = existingRowMap['ID:' + stuId];
-      } else if (rnKey && existingRowMap['RN:' + rnKey]) {
-        existingRow = existingRowMap['RN:' + rnKey];
+      if (stuId && stuId !== '-' && existingRowMap[subject + '|ID:' + stuId]) {
+        existingRow = existingRowMap[subject + '|ID:' + stuId];
+      } else if (rnKey && existingRowMap[subject + '|RN:' + rnKey]) {
+        existingRow = existingRowMap[subject + '|RN:' + rnKey];
       }
 
       if (existingRow) {
-        row[noteColIdx] = isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)';
+        row[noteColIdx] = (isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)') + totalQLbl;
         sheet.getRange(existingRow, 1, 1, row.length).setValues([row]);
         updatedCount++;
       } else if (upsertKey && appendedKeys[upsertKey] !== undefined) {
-        row[noteColIdx] = isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)';
+        row[noteColIdx] = (isExtra ? 'ชื่อตกหล่น/อัปเดต' : 'อัปเดตล่าสุด (สแกนซ้ำ)') + totalQLbl;
         rowsToAppend[appendedKeys[upsertKey]] = row;
       } else {
         if (upsertKey) appendedKeys[upsertKey] = rowsToAppend.length;
@@ -228,8 +261,9 @@ function saveBatchScores(records) {
         .setValues(rowsToAppend);
     }
 
-    if (extraStudents.length > 0 && rosterSheet) {
-      rosterSheet.getRange(rosterSheet.getLastRow() + 1, 1, extraStudents.length, 4)
+    if (extraStudents.length > 0 && rosterSheets.length > 0) {
+      var targetRoster = rosterSheets[0];
+      targetRoster.getRange(targetRoster.getLastRow() + 1, 1, extraStudents.length, 4)
         .setValues(extraStudents);
     }
 
