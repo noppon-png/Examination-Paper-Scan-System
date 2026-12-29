@@ -190,6 +190,34 @@
 
     .info-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.8rem; color: #334155; line-height: 1.6; }
 
+    /* Stats Dashboard */
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+    @media (min-width: 460px) { .kpi-grid { grid-template-columns: repeat(4, 1fr); } }
+    .kpi-card {
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+      padding: 9px 10px; text-align: center;
+    }
+    .kpi-card.primary { background: #eff6ff; border-color: #bfdbfe; }
+    .kpi-card.success { background: #f0fdf4; border-color: #bbf7d0; }
+    .kpi-label { font-size: 0.7rem; color: #64748b; font-weight: 500; }
+    .kpi-val { font-size: 1.25rem; font-weight: 700; color: var(--dark); line-height: 1.25; margin-top: 2px; }
+    .kpi-card.primary .kpi-val { color: var(--primary); }
+    .kpi-card.success .kpi-val { color: var(--success); }
+    .kpi-sub { font-size: 0.66rem; color: #64748b; margin-top: 2px; }
+    .chart-box {
+      width: 100%; background: #fff; border: 1px solid #e2e8f0;
+      border-radius: 10px; padding: 10px; margin-bottom: 12px;
+    }
+    .chart-title { font-size: 0.82rem; font-weight: 600; color: var(--dark); margin-bottom: 6px; }
+    .chart-canvas { width: 100%; height: 210px; display: block; }
+    .stats-table-wrap { overflow-x: auto; }
+    .stats-table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+    .stats-table th, .stats-table td {
+      padding: 7px 6px; border-bottom: 1px solid #e2e8f0; text-align: center; white-space: nowrap;
+    }
+    .stats-table th { background: #f1f5f9; color: #334155; font-weight: 600; }
+    .stats-table td:first-child, .stats-table th:first-child { text-align: left; }
+
     #toast {
       position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
       background: #0f172a; color: #fff; padding: 9px 16px; border-radius: 24px;
@@ -257,8 +285,12 @@
           <span><strong>ล็อกมุมอัตโนมัติ (แบบ ZipGrade):</strong> ถ่ายและตรวจทันทีเมื่อจับครบ 4 มุมนอก</span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" id="autoQueueToggle">
-          <span><strong>บันทึกลงคิวอัตโนมัติ:</strong> เก็บคะแนนทันทีเมื่อสแกนเสร็จและไม่ฝนซ้ำ</span>
+          <input type="checkbox" id="autoQueueToggle" checked>
+          <span><strong>เซฟคะแนนอัตโนมัติ:</strong> เมื่อสแกนถูกต้องตามเฉลย (ไม่ฝนซ้ำ) จะบันทึกคะแนนและซิงก์เข้าสถิติทันที</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="autoSyncSheetsToggle" checked>
+          <span><strong>ส่งเข้า Google Sheets อัตโนมัติ:</strong> ซิงก์คะแนนที่เซฟขึ้นชีตทันทีเมื่อออนไลน์</span>
         </label>
         <label class="toggle-row">
           <input type="checkbox" id="allowUnmatchedToggle" checked>
@@ -541,12 +573,150 @@
     </div>
   </div>
 
+  <!-- ==================== TAB 4: ANALYTICS DASHBOARD ==================== -->
+  <div id="tab-stats" class="tab-content">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+        <strong>📊 Dashboard สถิติการสอบ</strong>
+        <button type="button" onclick="fetchScoresFromSheets(true)" style="border:none; background:#eff6ff; color:var(--primary); border-radius:14px; padding:4px 10px; font-size:0.74rem; font-weight:600; cursor:pointer;">☁️ ดึงคะแนนจาก Sheets</button>
+      </div>
+      <div id="statsSourceInfo" style="font-size:0.72rem; color:#64748b; margin-bottom:8px;"></div>
+
+      <div class="row-grid">
+        <div>
+          <label>📚 รายวิชา</label>
+          <select id="statsSubjectFilter" onchange="renderStatsDashboard()"></select>
+        </div>
+        <div>
+          <label>📏 คะแนนที่ใช้คำนวณ</label>
+          <select id="statsMetricSelect" onchange="renderStatsDashboard()">
+            <option value="scaled">คะแนนสุทธิ</option>
+            <option value="raw">คะแนนดิบ (จำนวนข้อถูก)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row-grid" style="margin-bottom:4px;">
+        <div>
+          <label>🏫 ระดับชั้น (ม.1–ม.6)</label>
+          <select id="statsGradeFilter" onchange="onStatsGradeChange()">
+            <option value="ALL">ทุกระดับชั้น</option>
+            <option value="ม.1">ม.1</option>
+            <option value="ม.2">ม.2</option>
+            <option value="ม.3">ม.3</option>
+            <option value="ม.4">ม.4</option>
+            <option value="ม.5">ม.5</option>
+            <option value="ม.6">ม.6</option>
+          </select>
+        </div>
+        <div>
+          <label>🚪 ห้องเรียน</label>
+          <select id="statsRoomFilter" onchange="renderStatsDashboard()">
+            <option value="ALL">ทุกห้อง</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="statsEmptyBox" class="card" style="text-align:center; color:#64748b; font-size:0.84rem; display:none;">
+      ยังไม่มีข้อมูลคะแนนสำหรับตัวกรองที่เลือก — สแกนข้อสอบหรือกด <strong>"☁️ ดึงคะแนนจาก Sheets"</strong> ได้เลยครับ
+    </div>
+
+    <div id="statsContentWrap" style="display:none;">
+      <!-- ค่ากลางทางคณิตศาสตร์ -->
+      <div class="card">
+        <strong style="display:block; margin-bottom:8px;">📐 สรุปค่าสถิติและค่ากลางทางคณิตศาสตร์</strong>
+        <div class="kpi-grid">
+          <div class="kpi-card primary">
+            <div class="kpi-label">ค่าเฉลี่ยเลขคณิต (x̄)</div>
+            <div class="kpi-val" id="kpiMean">-</div>
+            <div class="kpi-sub" id="kpiMeanSub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">มัธยฐาน (Median)</div>
+            <div class="kpi-val" id="kpiMedian">-</div>
+            <div class="kpi-sub">ค่ากลางเรียงลำดับ</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">ฐานนิยม (Mode)</div>
+            <div class="kpi-val" id="kpiMode" style="font-size:1.05rem;">-</div>
+            <div class="kpi-sub" id="kpiModeSub">คะแนนที่ซ้ำมากสุด</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">ส่วนเบี่ยงเบน (S.D.)</div>
+            <div class="kpi-val" id="kpiSd">-</div>
+            <div class="kpi-sub" id="kpiRangeSub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">จำนวนผู้เข้าสอบ (N)</div>
+            <div class="kpi-val" id="kpiCount">-</div>
+            <div class="kpi-sub">คน</div>
+          </div>
+          <div class="kpi-card success">
+            <div class="kpi-label">สูงสุด / ต่ำสุด</div>
+            <div class="kpi-val" id="kpiMinMax" style="font-size:1.05rem;">-</div>
+            <div class="kpi-sub">Max / Min</div>
+          </div>
+          <div class="kpi-card success">
+            <div class="kpi-label">ผ่านเกณฑ์ (≥ 50%)</div>
+            <div class="kpi-val" id="kpiPassRate">-</div>
+            <div class="kpi-sub" id="kpiPassCount"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">ควอร์ไทล์ (Q1 / Q3)</div>
+            <div class="kpi-val" id="kpiQuartiles" style="font-size:1.02rem;">-</div>
+            <div class="kpi-sub">IQR การกระจายกลาง</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- กราฟที่ 1: การกระจายช่วงคะแนน -->
+      <div class="chart-box">
+        <div class="chart-title">📊 กราฟการกระจายช่วงคะแนน (Histogram)</div>
+        <canvas id="histChart" class="chart-canvas"></canvas>
+      </div>
+
+      <!-- กราฟที่ 2: เปรียบเทียบค่าเฉลี่ยแยกห้อง / แยกระดับชั้น -->
+      <div class="chart-box">
+        <div class="chart-title" id="groupChartTitle">🏫 กราฟเปรียบเทียบค่าเฉลี่ยแยกห้องเรียน</div>
+        <canvas id="groupChart" class="chart-canvas"></canvas>
+      </div>
+
+      <!-- กราฟที่ 3: ข้อสอบที่ตอบถูกน้อยที่สุด (วิเคราะห์รายข้อ) -->
+      <div class="chart-box" id="itemChartBox" style="display:none;">
+        <div class="chart-title">🎯 วิเคราะห์ข้อสอบรายข้อ (% นักเรียนที่ตอบถูก • เรียงจากข้อที่ผิดมากสุด)</div>
+        <canvas id="itemChart" class="chart-canvas"></canvas>
+      </div>
+
+      <!-- ตารางสรุปแยกห้อง/ระดับชั้น -->
+      <div class="card">
+        <strong style="display:block; margin-bottom:8px;" id="groupTableTitle">📋 ตารางสรุปสถิติแยกตามห้องเรียน</strong>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>กลุ่ม/ห้อง</th>
+                <th>จำนวน</th>
+                <th>เฉลี่ย (x̄)</th>
+                <th>มัธยฐาน</th>
+                <th>S.D.</th>
+                <th>ต่ำ–สูง</th>
+                <th>ผ่าน 50%</th>
+              </tr>
+            </thead>
+            <tbody id="statsGroupTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <!-- Bottom Navigation -->
 <div class="nav-bar">
   <button class="nav-btn active" id="nav-scan" onclick="switchTab('scan', this)"><span>📷</span>สแกนตรวจ</button>
   <button class="nav-btn" id="nav-queue" onclick="switchTab('queue', this)"><span>📋</span>รอส่ง <span class="badge" id="qBadge">0</span></button>
+  <button class="nav-btn" id="nav-stats" onclick="switchTab('stats', this)"><span>📊</span>สถิติ</button>
   <button class="nav-btn" id="nav-key" onclick="switchTab('key', this)"><span>🔑</span>เฉลย/ตั้งค่า</button>
 </div>
 
@@ -827,6 +997,8 @@
   })();
   let currentGrade = localStorage.getItem('omr_central_grade') || 'ม.3';
   let queue = safeJsonParse(localStorage.getItem('omr_j23202_queue'), []);
+  let savedScoresHistory = safeJsonParse(localStorage.getItem('omr_central_scores_history_v1'), []);
+  let cloudScoresCache = safeJsonParse(localStorage.getItem('omr_central_cloud_scores_v1'), []);
   let rosterData = safeJsonParse(localStorage.getItem('omr_j23202_roster'), []);
   let currentAnswers = Array(TOTAL_Q).fill('');
   let currentDoubles = Array(TOTAL_Q).fill(false);
@@ -1679,6 +1851,7 @@
     document.getElementById('tab-' + tabId).classList.add('active');
     btn.classList.add('active');
     if (tabId === 'queue') renderQueue();
+    if (tabId === 'stats') { populateStatsFilters(); renderStatsDashboard(); fetchScoresFromSheets(false); }
     if (tabId === 'scan' && !isScanningPaused && activeStream) startLiveLoop();
     else stopLiveLoop();
   }
@@ -2950,10 +3123,12 @@
 
     const autoOn = document.getElementById('autoQueueToggle').checked;
     const allowUnmatched = document.getElementById('allowUnmatchedToggle').checked;
-    if (autoOn && (matched || allowUnmatched) && dblQs.length === 0 && !idDouble) {
+    const hasKeyAnswers = answerKey.slice(0, activeQCount).some(Boolean);
+    const hasStudentAnswers = currentAnswers.slice(0, activeQCount).some(Boolean);
+    if (autoOn && (matched || allowUnmatched) && dblQs.length === 0 && !idDouble && hasKeyAnswers && hasStudentAnswers) {
       playBeep(940, 110);
       saveToLocalQueue(true);
-      autoResetTimer = setTimeout(() => resetCamera(), 1200);
+      autoResetTimer = setTimeout(() => resetCamera(), 1400);
     } else if (dblQs.length > 0 || !matched) {
       playBeep(330, 160);
     } else {
@@ -3080,9 +3255,55 @@
     }
 
     safeSetStorage('omr_j23202_queue', JSON.stringify(queue));
+    upsertLocalScoreHistory(record);
     renderQueue();
     showToast(msg);
+    if (document.getElementById('autoSyncSheetsToggle') && document.getElementById('autoSyncSheetsToggle').checked) {
+      autoSyncSingleRecordToSheets(record);
+    }
     if (!silentAuto) resetCamera();
+  }
+
+  function makeScoreRecordKey(r) {
+    const subj = normalizeSubjectCode(r.subject || '');
+    const sid = String(r.stuId || '').trim();
+    const rm = String(r.room || '').trim();
+    const no = String(r.no || '').trim();
+    if (sid && sid !== '-') return `${subj}|ID:${sid}`;
+    if (rm && rm !== '-' && no && no !== '-') return `${subj}|RN:${rm}|${Number(no) || no}`;
+    return `${subj}|TMP:${r.id || r.name || Math.random()}`;
+  }
+
+  function upsertLocalScoreHistory(record) {
+    const k = makeScoreRecordKey(record);
+    const idx = savedScoresHistory.findIndex(item => makeScoreRecordKey(item) === k);
+    const copy = { ...record, savedAt: Date.now() };
+    if (idx >= 0) savedScoresHistory[idx] = copy;
+    else savedScoresHistory.push(copy);
+    safeSetStorage('omr_central_scores_history_v1', JSON.stringify(savedScoresHistory));
+  }
+
+  function autoSyncSingleRecordToSheets(record) {
+    const url = getGasUrl();
+    if (!IS_GAS && !url) return;
+    const onOk = res => {
+      if (res && res.success) {
+        // ลบรายการนี้จากคิวรอส่ง (เก็บไว้ในประวัติสถิติแล้ว)
+        const recId = record.id;
+        const qi = queue.findIndex(q => q.id === recId);
+        if (qi >= 0) {
+          queue.splice(qi, 1);
+          safeSetStorage('omr_j23202_queue', JSON.stringify(queue));
+          renderQueue();
+        }
+        showToast(`☁️ เซฟและส่งคะแนน ${record.room || ''} ${record.name} (${record.score}/${record.totalQ}) เข้า Sheets แล้ว`, 2400);
+      }
+    };
+    if (IS_GAS) {
+      try { google.script.run.withSuccessHandler(onOk).saveBatchScores([record]); } catch (e) {}
+    } else {
+      fetchGasJson('POST', '', { records: [record] }).then(onOk).catch(() => {});
+    }
   }
 
   function renderQueue() {
@@ -3223,6 +3444,369 @@
       renderKeyEditor();
       showToast(`↺ คืนค่าเฉลยของวิชา ${subj} เรียบร้อย`);
     }
+  }
+
+  // ==================== ANALYTICS DASHBOARD (MEAN / MEDIAN / MODE / SD / CHARTS) ====================
+  function fetchScoresFromSheets(showMsg = false) {
+    const info = document.getElementById('statsSourceInfo');
+    const onOk = res => {
+      if (res && res.success && Array.isArray(res.scores)) {
+        cloudScoresCache = res.scores;
+        safeSetStorage('omr_central_cloud_scores_v1', JSON.stringify(cloudScoresCache));
+        populateStatsFilters();
+        renderStatsDashboard();
+        if (showMsg) showToast(`☁️ ดึงคะแนนจาก Google Sheets สำเร็จ (${cloudScoresCache.length} รายการ)`);
+      } else if (showMsg) {
+        showToast('ℹ️ ยังไม่มีข้อมูลคะแนนใน Google Sheets หรือยังไม่ได้อัปเดต code.gs');
+      }
+    };
+    const onErr = err => {
+      if (info) info.textContent = `แสดงข้อมูลจากในเครื่อง (${getMergedAllScores().length} รายการ) — ซิงก์ Sheets ไม่สำเร็จ`;
+      if (showMsg) showToast('⚠️ ดึงคะแนนจาก Sheets ไม่สำเร็จ: ' + (err.message || err), 3500);
+    };
+    if (IS_GAS) {
+      try { google.script.run.withSuccessHandler(onOk).withFailureHandler(onErr).getExamScores(); } catch (e) {}
+    } else if (getGasUrl()) {
+      fetchGasJson('GET', '?action=scores').then(onOk).catch(onErr);
+    }
+  }
+
+  function getMergedAllScores() {
+    const map = new Map();
+    const pushItem = (it, src) => {
+      if (!it) return;
+      const rec = {
+        subject: String(it.subject || 'ไม่ระบุวิชา').trim(),
+        room: String(it.room || '-').trim(),
+        no: String(it.no || '-').trim(),
+        stuId: String(it.stuId || '-').trim(),
+        name: String(it.name || '-').trim(),
+        score: Number(it.score) || 0,
+        scaledScore: (it.scaledScore !== undefined && it.scaledScore !== null && it.scaledScore !== '') ? Number(it.scaledScore) : (Number(it.score) || 0),
+        totalQ: Number(it.totalQ) || (Array.isArray(it.answers) ? it.answers.filter(a => a && a !== '-').length : activeQCount) || activeQCount,
+        answers: Array.isArray(it.answers) ? it.answers : [],
+        src
+      };
+      map.set(makeScoreRecordKey(rec), rec);
+    };
+    cloudScoresCache.forEach(it => pushItem(it, 'cloud'));
+    savedScoresHistory.forEach(it => pushItem(it, 'local'));
+    queue.forEach(it => pushItem(it, 'queue'));
+    return Array.from(map.values());
+  }
+
+  function extractGradeFromRoom(room) {
+    const m = String(room || '').match(/(ม\.[1-6])/);
+    return m ? m[1] : 'ไม่ระบุชั้น';
+  }
+
+  function populateStatsFilters() {
+    const all = getMergedAllScores();
+    const subjSel = document.getElementById('statsSubjectFilter');
+    if (!subjSel) return;
+    const prevSubj = subjSel.value || currentSubject;
+    const subjSet = new Set();
+    if (currentSubject) subjSet.add(currentSubject);
+    all.forEach(r => { if (r.subject) subjSet.add(r.subject); });
+    const subjs = Array.from(subjSet);
+    subjSel.innerHTML = '<option value="ALL">-- ทุกรายวิชา --</option>' +
+      subjs.map(s => `<option value="${s.replace(/"/g, '&quot;')}">${s}</option>`).join('');
+    if (prevSubj && subjs.includes(prevSubj)) subjSel.value = prevSubj;
+    else if (currentSubject && subjs.includes(currentSubject)) subjSel.value = currentSubject;
+    else subjSel.value = 'ALL';
+
+    populateStatsRoomDropdown();
+  }
+
+  function onStatsGradeChange() {
+    populateStatsRoomDropdown();
+    renderStatsDashboard();
+  }
+
+  function populateStatsRoomDropdown() {
+    const all = getMergedAllScores();
+    const grade = document.getElementById('statsGradeFilter').value;
+    const roomSel = document.getElementById('statsRoomFilter');
+    const prevRoom = roomSel.value;
+    const roomSet = new Set();
+    all.forEach(r => {
+      if (!r.room || r.room === '-') return;
+      if (grade === 'ALL' || extractGradeFromRoom(r.room) === grade) roomSet.add(r.room);
+    });
+    const sorted = Array.from(roomSet).sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
+    roomSel.innerHTML = '<option value="ALL">ทุกห้อง</option>' +
+      sorted.map(rm => `<option value="${rm}">${rm}</option>`).join('');
+    if (prevRoom && sorted.includes(prevRoom)) roomSel.value = prevRoom;
+  }
+
+  function computeMathStats(values) {
+    const n = values.length;
+    if (n === 0) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    const sum = sorted.reduce((acc, v) => acc + v, 0);
+    const mean = sum / n;
+
+    const getPercentile = (arr, p) => {
+      const pos = (arr.length - 1) * p;
+      const base = Math.floor(pos);
+      const rest = pos - base;
+      return arr[base + 1] !== undefined ? arr[base] + rest * (arr[base + 1] - arr[base]) : arr[base];
+    };
+    const median = getPercentile(sorted, 0.5);
+    const q1 = getPercentile(sorted, 0.25);
+    const q3 = getPercentile(sorted, 0.75);
+
+    // ฐานนิยม (Mode)
+    const freq = new Map();
+    let maxF = 0;
+    sorted.forEach(v => {
+      const k = Math.round(v * 100) / 100;
+      const f = (freq.get(k) || 0) + 1;
+      freq.set(k, f);
+      if (f > maxF) maxF = f;
+    });
+    let modes = [];
+    if (maxF > 1) {
+      freq.forEach((f, k) => { if (f === maxF) modes.push(k); });
+    }
+
+    // ส่วนเบี่ยงเบนมาตรฐาน (S.D. population / sample: ใช้ประชากร N สำหรับชุดคะแนนสอบทั้งกลุ่ม)
+    const variance = sorted.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / n;
+    const sd = Math.sqrt(variance);
+
+    return {
+      n,
+      mean,
+      median,
+      modes,
+      modeFreq: maxF,
+      sd,
+      min: sorted[0],
+      max: sorted[n - 1],
+      range: sorted[n - 1] - sorted[0],
+      q1,
+      q3,
+      iqr: q3 - q1
+    };
+  }
+
+  function fmtNum(v) {
+    if (v === null || v === undefined || isNaN(v)) return '-';
+    return Number.isInteger(v) ? String(v) : v.toFixed(2);
+  }
+
+  function renderStatsDashboard() {
+    const all = getMergedAllScores();
+    const subj = document.getElementById('statsSubjectFilter').value;
+    const grade = document.getElementById('statsGradeFilter').value;
+    const room = document.getElementById('statsRoomFilter').value;
+    const metric = document.getElementById('statsMetricSelect').value;
+
+    const info = document.getElementById('statsSourceInfo');
+    if (info) {
+      info.textContent = `รวมข้อมูลในเครื่อง + Google Sheets ทั้งหมด ${all.length} รายการ`;
+    }
+
+    const filtered = all.filter(r => {
+      if (subj !== 'ALL' && normalizeSubjectCode(r.subject) !== normalizeSubjectCode(subj)) return false;
+      if (grade !== 'ALL' && extractGradeFromRoom(r.room) !== grade) return false;
+      if (room !== 'ALL' && r.room !== room) return false;
+      return true;
+    });
+
+    const emptyBox = document.getElementById('statsEmptyBox');
+    const contentWrap = document.getElementById('statsContentWrap');
+    if (filtered.length === 0) {
+      emptyBox.style.display = 'block';
+      contentWrap.style.display = 'none';
+      return;
+    }
+    emptyBox.style.display = 'none';
+    contentWrap.style.display = 'block';
+
+    const vals = filtered.map(r => metric === 'raw' ? r.score : r.scaledScore);
+    const maxPossible = metric === 'raw'
+      ? Math.max(...filtered.map(r => r.totalQ || activeQCount), 1)
+      : Math.max(fullScoreMax, ...vals, 1);
+
+    const st = computeMathStats(vals);
+    const passThresh = maxPossible * 0.5;
+    const passCount = vals.filter(v => v >= passThresh).length;
+    const passPct = (passCount / st.n) * 100;
+
+    document.getElementById('kpiMean').textContent = fmtNum(st.mean);
+    document.getElementById('kpiMeanSub').textContent = `เต็ม ${fmtNum(maxPossible)} (${((st.mean / maxPossible) * 100).toFixed(1)}%)`;
+    document.getElementById('kpiMedian').textContent = fmtNum(st.median);
+    if (st.modes.length === 0) {
+      document.getElementById('kpiMode').textContent = 'ไม่มี';
+      document.getElementById('kpiModeSub').textContent = 'ทุกคะแนนซ้ำ 1 ครั้ง';
+    } else if (st.modes.length <= 3) {
+      document.getElementById('kpiMode').textContent = st.modes.map(fmtNum).join(', ');
+      document.getElementById('kpiModeSub').textContent = `ซ้ำมากสุด ${st.modeFreq} คน`;
+    } else {
+      document.getElementById('kpiMode').textContent = `${st.modes.length} ค่า`;
+      document.getElementById('kpiModeSub').textContent = `ซ้ำเท่ากัน ${st.modeFreq} คน`;
+    }
+    document.getElementById('kpiSd').textContent = fmtNum(st.sd);
+    document.getElementById('kpiRangeSub').textContent = `พิสัย (Range) = ${fmtNum(st.range)}`;
+    document.getElementById('kpiCount').textContent = String(st.n);
+    document.getElementById('kpiMinMax').textContent = `${fmtNum(st.max)} / ${fmtNum(st.min)}`;
+    document.getElementById('kpiPassRate').textContent = `${passPct.toFixed(1)}%`;
+    document.getElementById('kpiPassCount').textContent = `ผ่าน ${passCount} / ${st.n} คน`;
+    document.getElementById('kpiQuartiles').textContent = `${fmtNum(st.q1)} / ${fmtNum(st.q3)}`;
+
+    // วาดกราฟที่ 1: Histogram ช่วงคะแนน (%)
+    const bands = [
+      { label: '0–20%', min: 0, max: 20, count: 0, color: '#ef4444' },
+      { label: '21–40%', min: 20.0001, max: 40, count: 0, color: '#f97316' },
+      { label: '41–50%', min: 40.0001, max: 49.9999, count: 0, color: '#f59e0b' },
+      { label: '50–60%', min: 50, max: 60, count: 0, color: '#84cc16' },
+      { label: '61–70%', min: 60.0001, max: 70, count: 0, color: '#22c55e' },
+      { label: '71–80%', min: 70.0001, max: 80, count: 0, color: '#06b6d4' },
+      { label: '81–100%', min: 80.0001, max: 999, count: 0, color: '#2563eb' }
+    ];
+    vals.forEach(v => {
+      const pct = (v / maxPossible) * 100;
+      const b = bands.find(x => pct >= x.min && pct <= x.max) || bands[bands.length - 1];
+      b.count++;
+    });
+    drawBarChart('histChart', bands.map(b => ({ label: b.label, value: b.count, color: b.color, sub: `${b.count} คน` })), 'คน');
+
+    // วาดกราฟที่ 2 & ตารางเปรียบเทียบแยกห้อง / แยกระดับชั้น
+    const groupByGrade = (grade === 'ALL' && room === 'ALL' && new Set(filtered.map(r => extractGradeFromRoom(r.room))).size > 1);
+    document.getElementById('groupChartTitle').textContent = groupByGrade
+      ? '🏫 กราฟเปรียบเทียบค่าเฉลี่ย (x̄) แยกระดับชั้น'
+      : '🚪 กราฟเปรียบเทียบค่าเฉลี่ย (x̄) แยกห้องเรียน';
+    document.getElementById('groupTableTitle').textContent = groupByGrade
+      ? '📋 ตารางสรุปสถิติแยกระดับชั้น'
+      : '📋 ตารางสรุปสถิติแยกตามห้องเรียน';
+
+    const groups = new Map();
+    filtered.forEach(r => {
+      const key = groupByGrade ? extractGradeFromRoom(r.room) : (r.room || 'ไม่ระบุห้อง');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(metric === 'raw' ? r.score : r.scaledScore);
+    });
+    const sortedGroups = Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], 'th', { numeric: true }));
+    const groupBars = [];
+    const tbody = document.getElementById('statsGroupTbody');
+    tbody.innerHTML = sortedGroups.map(([gName, gVals]) => {
+      const gs = computeMathStats(gVals);
+      const gPass = Math.round((gVals.filter(v => v >= passThresh).length / gs.n) * 100);
+      groupBars.push({
+        label: gName,
+        value: Number(gs.mean.toFixed(2)),
+        color: gs.mean >= passThresh ? '#2563eb' : '#f59e0b',
+        sub: `${fmtNum(gs.mean)}`
+      });
+      return `<tr>
+        <td><strong>${gName}</strong></td>
+        <td>${gs.n}</td>
+        <td style="color:var(--primary); font-weight:600;">${fmtNum(gs.mean)}</td>
+        <td>${fmtNum(gs.median)}</td>
+        <td>${fmtNum(gs.sd)}</td>
+        <td>${fmtNum(gs.min)}–${fmtNum(gs.max)}</td>
+        <td>${gPass}%</td>
+      </tr>`;
+    }).join('');
+    drawBarChart('groupChart', groupBars, '', maxPossible);
+
+    // วาดกราฟที่ 3: วิเคราะห์ข้อสอบรายข้อ (เมื่อเลือกวิชารายเดียวที่มีเฉลย)
+    const itemBox = document.getElementById('itemChartBox');
+    const targetPreset = subj !== 'ALL' ? getSubjectPreset(subj) : null;
+    if (targetPreset && Array.isArray(targetPreset.key)) {
+      const qCnt = targetPreset.activeQCount || activeQCount;
+      const styleId = targetPreset.choiceStyle || currentChoiceStyle;
+      const itemStats = [];
+      for (let q = 0; q < qCnt; q++) {
+        const canonAns = targetPreset.key[q];
+        if (!canonAns) continue;
+        const dispAns = formatChoiceLabel(canonAns, styleId);
+        let right = 0, total = 0;
+        filtered.forEach(r => {
+          if (Array.isArray(r.answers) && r.answers.length > q) {
+            total++;
+            const a = String(r.answers[q] || '').trim();
+            if (a && (a.toUpperCase() === canonAns || a === dispAns)) right++;
+          }
+        });
+        if (total > 0) {
+          itemStats.push({ q: q + 1, pct: Math.round((right / total) * 100) });
+        }
+      }
+      if (itemStats.length > 0) {
+        itemBox.style.display = 'block';
+        itemStats.sort((a, b) => a.pct - b.pct);
+        const worst = itemStats.slice(0, 10);
+        drawBarChart('itemChart', worst.map(it => ({
+          label: `ข้อ ${it.q}`,
+          value: it.pct,
+          color: it.pct < 40 ? '#dc2626' : (it.pct < 60 ? '#f59e0b' : '#16a34a'),
+          sub: `${it.pct}%`
+        })), '%', 100);
+      } else {
+        itemBox.style.display = 'none';
+      }
+    } else {
+      itemBox.style.display = 'none';
+    }
+  }
+
+  function drawBarChart(canvasId, items, unit = '', fixedMax = null) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !items || items.length === 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = canvas.clientWidth || 320;
+    const cssH = canvas.clientHeight || 210;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const padL = 32, padR = 12, padT = 24, padB = 34;
+    const plotW = cssW - padL - padR;
+    const plotH = cssH - padT - padB;
+    const maxVal = fixedMax || Math.max(...items.map(i => i.value), 1);
+
+    // เส้นตารางแนวนอน
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px Prompt, sans-serif';
+    ctx.textAlign = 'right';
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + plotH - (plotH * g) / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(cssW - padR, y); ctx.stroke();
+      const valLbl = Math.round((maxVal * g) / 4);
+      ctx.fillText(String(valLbl), padL - 5, y + 3);
+    }
+
+    const n = items.length;
+    const slotW = plotW / n;
+    const barW = Math.min(34, Math.max(10, slotW * 0.62));
+    items.forEach((it, idx) => {
+      const x = padL + idx * slotW + (slotW - barW) / 2;
+      const h = Math.max(2, (it.value / maxVal) * plotH);
+      const y = padT + plotH - h;
+
+      ctx.fillStyle = it.color || '#2563eb';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(x, y, barW, h, [4, 4, 0, 0]) : ctx.rect(x, y, barW, h);
+      ctx.fill();
+
+      // ค่าบนหัวแท่ง
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 10px Prompt, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(it.sub || `${it.value}${unit}`, x + barW / 2, Math.max(12, y - 5));
+
+      // ป้ายแกน X
+      ctx.fillStyle = '#334155';
+      ctx.font = '10px Prompt, sans-serif';
+      const lbl = String(it.label).length > 8 ? String(it.label).slice(0, 7) + '…' : String(it.label);
+      ctx.fillText(lbl, x + barW / 2, cssH - 12);
+    });
   }
 </script>
 </body>

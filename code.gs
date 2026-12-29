@@ -10,6 +10,11 @@ function doGet(e) {
       .createTextOutput(JSON.stringify({ success: true, subjectKeys: getSubjectAnswerKeys_() }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+  if (e && e.parameter && e.parameter.action === 'scores') {
+    return ContentService
+      .createTextOutput(JSON.stringify(getExamScores()))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง')
@@ -400,4 +405,42 @@ function saveAllSubjectAnswerKeys(entries) {
     if (r && r.success) count++;
   }
   return { success: true, count: count, message: 'ซิงก์เฉลยขึ้น Google Sheets สำเร็จ ' + count + ' วิชา' };
+}
+/**
+ * ดึงข้อมูลคะแนนสอบทั้งหมดจากชีต "ผลสอบ_ตรวจข้อสอบกลาง" สำหรับแสดงใน Dashboard สถิติ
+ */
+function getExamScores() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('ผลสอบ_ตรวจข้อสอบกลาง');
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { success: true, scores: [] };
+  }
+  var data = sheet.getDataRange().getValues();
+  var scores = [];
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    var subj = String(row[1] || '').trim();
+    if (!subj) continue;
+    var ans = [];
+    for (var q = 0; q < 60; q++) {
+      var v = String(row[8 + q] || '').trim();
+      ans.push(v === '-' ? '' : v);
+    }
+    var note = String(row[68] || '');
+    var qm = note.match(/(\d+)\s*ข้อ/);
+    var totalQ = qm ? Number(qm[1]) : 40;
+    scores.push({
+      timestamp: String(row[0] || ''),
+      subject: subj,
+      room: String(row[2] || '-').trim(),
+      no: String(row[3] || '-').trim(),
+      stuId: String(row[4] || '-').trim(),
+      name: String(row[5] || '-').trim(),
+      score: Number(row[6]) || 0,
+      scaledScore: Number(row[7]) || 0,
+      totalQ: totalQ,
+      answers: ans
+    });
+  }
+  return { success: true, scores: scores };
 }
