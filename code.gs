@@ -5,6 +5,11 @@ function doGet(e) {
       .createTextOutput(JSON.stringify(getStudentRoster()))
       .setMimeType(ContentService.MimeType.JSON);
   }
+  if (e && e.parameter && e.parameter.action === 'keys') {
+    return ContentService
+      .createTextOutput(JSON.stringify({ success: true, subjectKeys: getSubjectAnswerKeys_() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง')
@@ -23,6 +28,8 @@ function doPost(e) {
     var payload = JSON.parse(raw);
     if (payload.action === 'roster') {
       res = getStudentRoster();
+    } else if (payload.action === 'saveKey') {
+      res = saveSubjectAnswerKey(payload);
     } else {
       var recs = Array.isArray(payload) ? payload : (payload.records || []);
       res = saveBatchScores(recs);
@@ -61,6 +68,7 @@ function getStudentRoster() {
     return {
       success: false,
       roster: [],
+      subjectKeys: getSubjectAnswerKeys_(),
       message: 'ไม่พบชีตรายชื่อนักเรียน (กรุณาตั้งชื่อชีตเป็น "รายชื่อนักเรียน" หรือ "รายชื่อนักเรียน_ม1"–"รายชื่อนักเรียน_ม6")'
     };
   }
@@ -79,7 +87,7 @@ function getStudentRoster() {
       }
     }
   }
-  return { success: true, roster: roster };
+  return { success: true, roster: roster, subjectKeys: getSubjectAnswerKeys_() };
 }
 
 /**
@@ -276,6 +284,96 @@ function saveBatchScores(records) {
 
   } catch (err) {
     return { success: false, message: 'เกิดข้อผิดพลาด: ' + err.toString() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+/**
+ * อ่านเฉลยทั้งหมดที่ผูกไว้ตามรหัสวิชาจากชีต "เฉลย_ตามรหัสวิชา"
+ */
+function getSubjectAnswerKeys_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('เฉลย_ตามรหัสวิชา');
+  var map = {};
+  if (!sheet || sheet.getLastRow() < 2) return map;
+
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    var norm = String(data[i][0] || '').trim().toUpperCase();
+    var subj = String(data[i][1] || '').trim();
+    if (!norm) continue;
+    var keyArr = [];
+    try {
+      keyArr = JSON.parse(String(data[i][6] || '[]'));
+    } catch (e) {
+      keyArr = [];
+    }
+    map[norm] = {
+      subject: subj || norm,
+      activeQCount: Number(data[i][2]) || 40,
+      choiceCount: Number(data[i][3]) || 4,
+      choiceStyle: String(data[i][4] || 'AE').trim(),
+      fullScoreMax: Number(data[i][5]) || 20,
+      key: Array.isArray(keyArr) ? keyArr : [],
+      updatedAt: Number(data[i][7]) || 0
+    };
+  }
+  return map;
+}
+
+/**
+ * บันทึกหรืออัปเดตเฉลยตามรหัสวิชาลงชีต "เฉลย_ตามรหัสวิชา"
+ */
+function saveSubjectAnswerKey(payload) {
+  if (!payload || !payload.subject) {
+    return { success: false, message: 'ไม่พบรหัสวิชาสำหรับบันทึกเฉลย' };
+  }
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetName = 'เฉลย_ตามรหัสวิชา';
+    var sheet = ss.getSheetByName(sheetName);
+    var headers = ['รหัสวิชา (มาตรฐาน)', 'ชื่อวิชา', 'จำนวนข้อ', 'จำนวนตัวเลือก', 'รูปแบบตัวเลือก', 'คะแนนเต็ม', 'เฉลย (JSON)', 'อัปเดตล่าสุด (Timestamp)'];
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      sheet.getRange(1, 1, 1, headers.length)
+        .setFontWeight('bold')
+        .setBackground('#1e293b')
+        .setFontColor('#ffffff');
+      sheet.setFrozenRows(1);
+    }
+
+    var subj = String(payload.subject || '').trim();
+    var norm = String(payload.normCode || subj).trim().replace(/\s+/g, ' ').toUpperCase();
+    var row = [
+      norm,
+      subj,
+      Number(payload.activeQCount) || 40,
+      Number(payload.choiceCount) || 4,
+      String(payload.choiceStyle || 'AE'),
+      Number(payload.fullScoreMax) || 20,
+      JSON.stringify(Array.isArray(payload.key) ? payload.key : []),
+      Number(payload.updatedAt) || new Date().getTime()
+    ];
+
+    var data = sheet.getDataRange().getValues();
+    var targetRow = -1;
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][0] || '').trim().toUpperCase() === norm) {
+        targetRow = i + 1;
+        break;
+      }
+    }
+    if (targetRow > 0) {
+      sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
+    } else {
+      sheet.appendRow(row);
+    }
+    return { success: true, message: 'บันทึกเฉลยวิชา ' + subj + ' ลงชีตเรียบร้อยแล้ว' };
+  } catch (err) {
+    return { success: false, message: 'บันทึกเฉลยไม่สำเร็จ: ' + err.toString() };
   } finally {
     lock.releaseLock();
   }

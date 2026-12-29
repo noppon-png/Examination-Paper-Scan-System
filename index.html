@@ -236,8 +236,10 @@
         </div>
       </div>
       <div style="margin-bottom:8px;">
-        <label style="font-size:0.76rem; color:#334155;">📚 รหัสวิชา / ชื่อวิชา</label>
-        <input type="text" id="subjectInput" placeholder="เช่น จ23202, ท21101, ค21101" oninput="saveSubjectName(this.value)">
+        <label style="font-size:0.76rem; color:#334155;">📚 รหัสวิชา / ชื่อวิชา <span style="color:#64748b; font-weight:400;">(ยึดเฉลยตามรหัสวิชาอัตโนมัติ)</span></label>
+        <input type="text" id="subjectInput" list="savedSubjectsList" placeholder="เช่น จ23202, ท21101, ค21101" oninput="onSubjectInputChange(this.value, 'scan')">
+        <datalist id="savedSubjectsList"></datalist>
+        <div id="subjectKeyBadge" style="font-size:0.72rem; margin-top:4px; color:#166534;"></div>
       </div>
 
       <div class="roster-status">
@@ -390,9 +392,14 @@
   <div id="tab-key" class="tab-content">
     <div class="card">
       <strong id="keyCardTitle">🔑 ตั้งค่าเฉลย จ23202 (40 ข้อ • A–E)</strong>
-      <p style="font-size:0.76rem; color:#64748b; margin:4px 0 10px;">
-        ค่าเริ่มต้นโหลดเฉลย 40 ข้อจากภาพใบคำตอบต้นฉบับให้แล้ว สามารถแก้ทีละข้อ หรือกดสแกนใบเฉลยใหม่ได้ทันที
+      <p style="font-size:0.76rem; color:#64748b; margin:4px 0 8px;">
+        เฉลยจะถูกผูกกับ <strong>รหัสวิชา</strong> โดยอัตโนมัติ เมื่อกรอกรหัสวิชาเดียวกัน ระบบจะดึงเฉลยและตั้งค่าของวิชานั้นมาใช้ทันที (พร้อมซิงก์ขึ้น Google Sheets)
       </p>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:0.76rem; color:#334155;">📚 รหัสวิชาสำหรับเฉลยชุดนี้</label>
+        <input type="text" id="keySubjectInput" list="savedSubjectsList" placeholder="เช่น จ23202, ท21101, ค21101" oninput="onSubjectInputChange(this.value, 'key')">
+        <div id="savedSubjectsBar" style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;"></div>
+      </div>
       <div class="row-grid" style="margin-bottom:10px;">
         <div>
           <label style="font-size:0.76rem; color:#334155;">🔢 จำนวนตัวเลือก (2–5)</label>
@@ -634,16 +641,53 @@
   ];
   const DEFAULT_KEY_50 = Array(TOTAL_Q).fill('');
 
-  function getDefaultKeyForForm(fid = currentFormId) {
-    return fid === 'form40' ? [...DEFAULT_KEY_40] : [...DEFAULT_KEY_50];
+  const SUBJECT_KEYS_STORAGE = 'omr_central_subject_keys_v1';
+
+  function normalizeSubjectCode(raw) {
+    return String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase();
   }
 
-  function loadAnswerKeyForForm(fid = currentFormId) {
-    const form = SHEET_FORMS[fid];
-    let k = safeJsonParse(localStorage.getItem(form.keyStorage), getDefaultKeyForForm(fid));
-    if (!Array.isArray(k)) k = getDefaultKeyForForm(fid);
-    while (k.length < TOTAL_Q) k.push('');
-    return k;
+  function getDefaultKeyForSubject(rawSubj) {
+    const norm = normalizeSubjectCode(rawSubj);
+    if (norm === 'จ23202') return [...DEFAULT_KEY_40];
+    return Array(TOTAL_Q).fill('');
+  }
+
+  function padKey60(arr) {
+    const out = Array.isArray(arr) ? arr.slice(0, TOTAL_Q) : [];
+    while (out.length < TOTAL_Q) out.push('');
+    return out;
+  }
+
+  function loadSubjectKeysMap() {
+    let map = safeJsonParse(localStorage.getItem(SUBJECT_KEYS_STORAGE), null);
+    if (!map || typeof map !== 'object') map = {};
+    // ย้ายเฉลยเดิมของ จ23202 เข้าสู่ระบบตามรหัสวิชาอัตโนมัติ (ถ้ายังไม่มี)
+    if (!map['จ23202']) {
+      const legacy40 = safeJsonParse(localStorage.getItem('omr_j23202_key_v2'), null);
+      map['จ23202'] = {
+        subject: 'จ23202',
+        key: padKey60(Array.isArray(legacy40) ? legacy40 : DEFAULT_KEY_40),
+        activeQCount: 40,
+        choiceCount: 5,
+        choiceStyle: 'AE',
+        fullScoreMax: 20,
+        updatedAt: 1
+      };
+      safeSetStorage(SUBJECT_KEYS_STORAGE, JSON.stringify(map));
+    }
+    return map;
+  }
+
+  let subjectKeysMap = loadSubjectKeysMap();
+
+  function getSubjectPreset(rawSubj) {
+    const norm = normalizeSubjectCode(rawSubj);
+    return norm ? (subjectKeysMap[norm] || null) : null;
+  }
+
+  function persistSubjectKeysMap() {
+    safeSetStorage(SUBJECT_KEYS_STORAGE, JSON.stringify(subjectKeysMap));
   }
 
   // พิกัดศูนย์กลางวงกลมคำตอบแต่ละข้อบนภาพ 800 x 1074 แยกตามแบบฟอร์ม
@@ -714,11 +758,20 @@
   }
 
   // ==================== STATE ====================
-  let answerKey = loadAnswerKeyForForm(currentFormId);
-
+  let currentSubject = localStorage.getItem('omr_central_subject') || 'จ23202';
   let activeQCount = Math.min(TOTAL_Q, Math.max(1, Number(localStorage.getItem('omr_j23202_active_q')) || 40));
   let fullScoreMax = Number(localStorage.getItem('omr_j23202_fullscore')) || 20;
-  let currentSubject = localStorage.getItem('omr_central_subject') || 'จ23202';
+  let answerKey = (() => {
+    const preset = getSubjectPreset(currentSubject);
+    if (preset) {
+      if (preset.activeQCount) activeQCount = Math.min(TOTAL_Q, Math.max(1, Number(preset.activeQCount)));
+      if (preset.choiceCount) activeChoiceCount = Math.min(5, Math.max(2, Number(preset.choiceCount)));
+      if (preset.choiceStyle && CHOICE_STYLES[preset.choiceStyle]) currentChoiceStyle = preset.choiceStyle;
+      if (preset.fullScoreMax) fullScoreMax = Number(preset.fullScoreMax);
+      return padKey60(preset.key);
+    }
+    return getDefaultKeyForSubject(currentSubject);
+  })();
   let currentGrade = localStorage.getItem('omr_central_grade') || 'ม.3';
   let queue = safeJsonParse(localStorage.getItem('omr_j23202_queue'), []);
   let rosterData = safeJsonParse(localStorage.getItem('omr_j23202_roster'), []);
@@ -773,6 +826,9 @@
     document.getElementById('sheetFormSelect').value = currentFormId;
     syncChoiceStyleSelectors();
     document.getElementById('subjectInput').value = currentSubject;
+    const ksi = document.getElementById('keySubjectInput');
+    if (ksi) ksi.value = currentSubject;
+    renderSavedSubjectsUI();
     document.getElementById('stuGrade').value = currentGrade;
     populateRoomOptions(currentGrade, '');
     document.getElementById('activeQInput').value = String(activeQCount);
@@ -803,17 +859,21 @@
     currentFormId = formId;
     safeSetStorage('omr_active_sheet_form', currentFormId);
     const form = getActiveForm();
-    answerKey = loadAnswerKeyForForm(currentFormId);
-    activeQCount = form.defaultQ;
-    activeChoiceCount = form.choices.length;
-    document.getElementById('activeQInput').value = String(activeQCount);
-    safeSetStorage('omr_j23202_active_q', String(activeQCount));
-    safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+    const preset = getSubjectPreset(currentSubject);
+    if (!preset) {
+      activeQCount = form.defaultQ;
+      activeChoiceCount = form.choices.length;
+      document.getElementById('activeQInput').value = String(activeQCount);
+      safeSetStorage('omr_j23202_active_q', String(activeQCount));
+      safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+    }
     syncActiveQLabels();
     renderKeyEditor();
     updateScorePreviewEx();
     resetCamera();
-    showToast(`📄 สลับเป็น ${form.label} เรียบร้อยแล้ว`);
+    showToast(preset
+      ? `📄 สลับแบบฟอร์มเป็น ${form.label} (คงเฉลยวิชา ${preset.subject} ไว้)`
+      : `📄 สลับเป็น ${form.label} เรียบร้อยแล้ว`);
   }
 
   function syncChoiceStyleSelectors() {
@@ -862,17 +922,190 @@
   }
 
   function syncActiveQLabels() {
-    const form = getActiveForm();
     syncChoiceStyleSelectors();
+    const subjLbl = currentSubject || 'ยังไม่ระบุวิชา';
     const kt = document.getElementById('keyCardTitle');
-    if (kt) kt.textContent = `🔑 ตั้งค่าเฉลย ${form.label.split(' ')[0]} (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
+    if (kt) kt.textContent = `🔑 ตั้งค่าเฉลยวิชา ${subjLbl} (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
     const st = document.getElementById('scoreBannerTitle');
-    if (st) st.textContent = `คะแนนปรนัย (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
+    if (st) st.textContent = `คะแนนปรนัย วิชา ${subjLbl} (${activeQCount} ข้อ • ${getChoiceRangeText()})`;
+    updateSubjectKeyBadge();
   }
 
-  function saveSubjectName(val) {
+  function updateSubjectKeyBadge() {
+    const badge = document.getElementById('subjectKeyBadge');
+    if (!badge) return;
+    const norm = normalizeSubjectCode(currentSubject);
+    if (!norm) {
+      badge.style.color = '#64748b';
+      badge.textContent = 'ℹ️ กรอกรหัสวิชาเพื่อผูกและเรียกใช้เฉลยของวิชานั้นอัตโนมัติ';
+      return;
+    }
+    const preset = subjectKeysMap[norm];
+    if (preset) {
+      const filled = padKey60(preset.key).slice(0, activeQCount).filter(Boolean).length;
+      badge.style.color = '#166534';
+      badge.textContent = `🔑 ใช้เฉลยของวิชา ${preset.subject || currentSubject} (${filled}/${activeQCount} ข้อ • ${getChoiceRangeText()})`;
+    } else {
+      badge.style.color = '#b45309';
+      badge.textContent = `⚠️ ยังไม่มีเฉลยของวิชา ${currentSubject} — ตั้งค่าหรือสแกนใบเฉลยในแท็บ "เฉลย/ตั้งค่า"`;
+    }
+  }
+
+  function renderSavedSubjectsUI() {
+    const dl = document.getElementById('savedSubjectsList');
+    const bar = document.getElementById('savedSubjectsBar');
+    const entries = Object.values(subjectKeysMap).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (dl) {
+      dl.innerHTML = entries.map(it => `<option value="${String(it.subject || '').replace(/"/g, '&quot;')}"></option>`).join('');
+    }
+    if (bar) {
+      const curNorm = normalizeSubjectCode(currentSubject);
+      if (entries.length === 0) {
+        bar.innerHTML = '';
+      } else {
+        bar.innerHTML = entries.map(it => {
+          const subj = String(it.subject || '');
+          const isCur = normalizeSubjectCode(subj) === curNorm;
+          const cnt = it.activeQCount || 40;
+          const safeArg = subj.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+          return `<button type="button" onclick="selectSavedSubject('${safeArg}')" style="border:1px solid ${isCur ? 'var(--primary)' : '#cbd5e1'}; background:${isCur ? '#eff6ff' : '#f8fafc'}; color:${isCur ? 'var(--primary)' : '#334155'}; border-radius:14px; padding:3px 9px; font-size:0.72rem; font-weight:${isCur ? '600' : '400'}; cursor:pointer;">${subj} (${cnt} ข้อ)</button>`;
+        }).join('');
+      }
+    }
+    updateSubjectKeyBadge();
+  }
+
+  function selectSavedSubject(subj) {
+    const s1 = document.getElementById('subjectInput');
+    const s2 = document.getElementById('keySubjectInput');
+    if (s1) s1.value = subj;
+    if (s2) s2.value = subj;
+    onSubjectInputChange(subj, 'select');
+  }
+
+  function onSubjectInputChange(val, source = 'scan') {
     currentSubject = (val || '').trim();
     safeSetStorage('omr_central_subject', currentSubject);
+    if (source !== 'scan') {
+      const s1 = document.getElementById('subjectInput');
+      if (s1 && s1.value !== val) s1.value = val;
+    }
+    if (source !== 'key') {
+      const s2 = document.getElementById('keySubjectInput');
+      if (s2 && s2.value !== val) s2.value = val;
+    }
+    const preset = getSubjectPreset(currentSubject);
+    if (preset) {
+      answerKey = padKey60(preset.key);
+      if (preset.activeQCount) {
+        activeQCount = Math.min(TOTAL_Q, Math.max(1, Number(preset.activeQCount)));
+        document.getElementById('activeQInput').value = String(activeQCount);
+        safeSetStorage('omr_j23202_active_q', String(activeQCount));
+      }
+      if (preset.choiceCount) {
+        activeChoiceCount = Math.min(5, Math.max(2, Number(preset.choiceCount)));
+        safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+      }
+      if (preset.choiceStyle && CHOICE_STYLES[preset.choiceStyle]) {
+        currentChoiceStyle = preset.choiceStyle;
+        safeSetStorage('omr_central_choice_style', currentChoiceStyle);
+      }
+      if (preset.fullScoreMax) {
+        fullScoreMax = Number(preset.fullScoreMax);
+        document.getElementById('fullScoreSelect').value = String(fullScoreMax);
+        safeSetStorage('omr_j23202_fullscore', String(fullScoreMax));
+      }
+      if (source === 'select') {
+        showToast(`🔑 โหลดเฉลยวิชา ${preset.subject} (${activeQCount} ข้อ • ${getChoiceRangeText()}) แล้ว`);
+      }
+    } else {
+      answerKey = getDefaultKeyForSubject(currentSubject);
+    }
+    syncActiveQLabels();
+    renderKeyEditor();
+    renderSavedSubjectsUI();
+    updateScorePreviewEx();
+    if (document.getElementById('resultBox').style.display !== 'none') renderAnsEditor();
+  }
+
+  function saveCurrentSubjectPreset(syncCloud = true) {
+    const subj = (currentSubject || '').trim();
+    const norm = normalizeSubjectCode(subj);
+    if (!norm) {
+      showToast('⚠️ กรุณากรอกรหัสวิชาก่อนบันทึกเฉลย');
+      return false;
+    }
+    const entry = {
+      subject: subj,
+      key: padKey60(answerKey),
+      activeQCount,
+      choiceCount: activeChoiceCount,
+      choiceStyle: currentChoiceStyle,
+      fullScoreMax,
+      updatedAt: Date.now()
+    };
+    subjectKeysMap[norm] = entry;
+    persistSubjectKeysMap();
+    renderSavedSubjectsUI();
+    if (syncCloud) pushSubjectKeyToSheets(entry);
+    return true;
+  }
+
+  function pushSubjectKeyToSheets(entry) {
+    const payload = {
+      action: 'saveKey',
+      normCode: normalizeSubjectCode(entry.subject),
+      subject: entry.subject,
+      key: entry.key,
+      activeQCount: entry.activeQCount,
+      choiceCount: entry.choiceCount,
+      choiceStyle: entry.choiceStyle,
+      fullScoreMax: entry.fullScoreMax,
+      updatedAt: entry.updatedAt
+    };
+    if (IS_GAS) {
+      try { google.script.run.saveSubjectAnswerKey(payload); } catch (e) {}
+    } else if (getGasUrl()) {
+      fetchGasJson('POST', '', payload).catch(() => {});
+    }
+  }
+
+  function mergeCloudSubjectKeys(cloudMap) {
+    if (!cloudMap || typeof cloudMap !== 'object') return;
+    let changed = false;
+    Object.entries(cloudMap).forEach(([norm, item]) => {
+      if (!norm || !item || !Array.isArray(item.key)) return;
+      const local = subjectKeysMap[norm];
+      if (!local || (Number(item.updatedAt) || 0) > (Number(local.updatedAt) || 0)) {
+        subjectKeysMap[norm] = {
+          subject: item.subject || norm,
+          key: padKey60(item.key),
+          activeQCount: Math.min(TOTAL_Q, Math.max(1, Number(item.activeQCount) || 40)),
+          choiceCount: Math.min(5, Math.max(2, Number(item.choiceCount) || 4)),
+          choiceStyle: CHOICE_STYLES[item.choiceStyle] ? item.choiceStyle : 'AE',
+          fullScoreMax: Number(item.fullScoreMax) || 20,
+          updatedAt: Number(item.updatedAt) || Date.now()
+        };
+        changed = true;
+      }
+    });
+    if (changed) {
+      persistSubjectKeysMap();
+      const curPreset = getSubjectPreset(currentSubject);
+      if (curPreset) {
+        answerKey = padKey60(curPreset.key);
+        activeQCount = curPreset.activeQCount;
+        activeChoiceCount = curPreset.choiceCount;
+        currentChoiceStyle = curPreset.choiceStyle;
+        fullScoreMax = curPreset.fullScoreMax;
+        document.getElementById('activeQInput').value = String(activeQCount);
+        document.getElementById('fullScoreSelect').value = String(fullScoreMax);
+        syncActiveQLabels();
+        renderKeyEditor();
+        updateScorePreviewEx();
+      }
+      renderSavedSubjectsUI();
+    }
   }
 
   function populateRoomOptions(grade, selectedRoom = '') {
@@ -969,6 +1202,9 @@
     infoEl.textContent = 'กำลังอัปเดตรายชื่อจาก Google Sheets...';
 
     const onSuccess = res => {
+      if (res && res.subjectKeys) {
+        mergeCloudSubjectKeys(res.subjectKeys);
+      }
       if (res && res.success && res.roster && res.roster.length > 0) {
         rosterData = res.roster;
         safeSetStorage('omr_j23202_roster', JSON.stringify(rosterData));
@@ -1817,12 +2053,12 @@
       for (let q = 0; q < scanLimit; q++) {
         if (currentAnswers[q]) answerKey[q] = currentAnswers[q];
       }
-      safeSetStorage(form.keyStorage, JSON.stringify(answerKey));
+      saveCurrentSubjectPreset(true);
       renderKeyEditor();
       document.getElementById('scanAsKeyToggle').checked = false;
       document.getElementById('keyModeRow').style.display = 'none';
       playBeep(1040, 140);
-      showToast(`🔑 บันทึกเฉลยจากภาพสำเร็จ (${filledCount}/${activeQCount} ข้อ)!`, 3600);
+      showToast(`🔑 บันทึกเฉลยวิชา ${currentSubject || '-'} จากภาพสำเร็จ (${filledCount}/${activeQCount} ข้อ)!`, 3600);
     }
 
     // วาด Overlay ตรวจผลบนภาพที่ปรับตรงแล้ว
@@ -2158,16 +2394,18 @@
   }
 
   function saveKey() {
-    safeSetStorage(getActiveForm().keyStorage, JSON.stringify(answerKey));
-    showToast(`✅ บันทึกเฉลย ${activeQCount} ข้อเรียบร้อยแล้ว`);
+    if (saveCurrentSubjectPreset(true)) {
+      showToast(`✅ บันทึกเฉลยวิชา ${currentSubject} (${activeQCount} ข้อ • ${getChoiceRangeText()}) เรียบร้อยแล้ว`);
+    }
   }
 
   function resetDefaultKey() {
-    if (confirm('คืนค่าเฉลยเริ่มต้น 40 ข้อจากใบต้นฉบับ?')) {
-      answerKey = getDefaultKeyForForm(currentFormId);
-      safeSetStorage(getActiveForm().keyStorage, JSON.stringify(answerKey));
+    const subj = currentSubject || 'วิชานี้';
+    if (confirm(`ล้าง/คืนค่าเฉลยเริ่มต้นของวิชา ${subj}?`)) {
+      answerKey = getDefaultKeyForSubject(currentSubject);
+      saveCurrentSubjectPreset(true);
       renderKeyEditor();
-      showToast('↺ คืนค่าเฉลยเริ่มต้นเรียบร้อย');
+      showToast(`↺ คืนค่าเฉลยของวิชา ${subj} เรียบร้อย`);
     }
   }
 </script>
