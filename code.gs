@@ -30,6 +30,8 @@ function doPost(e) {
       res = getStudentRoster();
     } else if (payload.action === 'saveKey') {
       res = saveSubjectAnswerKey(payload);
+    } else if (payload.action === 'saveAllKeys') {
+      res = saveAllSubjectAnswerKeys(payload.keys || []);
     } else {
       var recs = Array.isArray(payload) ? payload : (payload.records || []);
       res = saveBatchScores(recs);
@@ -377,4 +379,25 @@ function saveSubjectAnswerKey(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+/**
+ * ฟังก์ชันสาธารณะสำหรับดึงเฉลยทั้งหมด (ใช้กับ google.script.run)
+ */
+function getSubjectAnswerKeys() {
+  return { success: true, subjectKeys: getSubjectAnswerKeys_() };
+}
+
+/**
+ * บันทึกเฉลยหลายวิชาพร้อมกันลงชีต "เฉลย_ตามรหัสวิชา"
+ */
+function saveAllSubjectAnswerKeys(entries) {
+  if (!entries || entries.length === 0) {
+    return { success: false, message: 'ไม่มีเฉลยสำหรับซิงก์' };
+  }
+  var count = 0;
+  for (var i = 0; i < entries.length; i++) {
+    var r = saveSubjectAnswerKey(entries[i]);
+    if (r && r.success) count++;
+  }
+  return { success: true, count: count, message: 'ซิงก์เฉลยขึ้น Google Sheets สำเร็จ ' + count + ' วิชา' };
 }

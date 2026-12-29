@@ -2,7 +2,9 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>ระบบตรวจข้อสอบกลาง โรงเรียนจอมทอง</title>
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
@@ -14,8 +16,8 @@
       --dark: #0f172a;
       --bg: #f1f5f9;
     }
-    * { box-sizing: border-box; font-family: 'Prompt', sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--dark); padding-bottom: 72px; }
+    * { box-sizing: border-box; font-family: 'Prompt', sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; background: var(--bg); color: var(--dark); padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 
     .header {
       background: var(--dark); color: #fff; padding: 11px 16px;
@@ -28,6 +30,7 @@
     .nav-bar {
       position: fixed; bottom: 0; left: 0; right: 0; background: #fff;
       display: flex; border-top: 1px solid #cbd5e1; z-index: 100;
+      padding-bottom: env(safe-area-inset-bottom);
     }
     .nav-btn {
       flex: 1; padding: 9px 4px; border: none; background: none;
@@ -54,7 +57,8 @@
     label { font-size: 0.78rem; font-weight: 500; display: block; margin-bottom: 3px; color: #334155; }
     input[type="text"], input[type="number"], input[type="url"], select {
       width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1;
-      border-radius: 8px; font-size: 0.86rem; background: #fff;
+      border-radius: 8px; font-size: 16px; background: #fff;
+      -webkit-appearance: none;
     }
 
     .roster-status {
@@ -316,7 +320,36 @@
 
     <!-- Result Box -->
     <div class="card" id="resultBox" style="display:none;">
-      <div id="alignStatus"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+        <div id="alignStatus"></div>
+        <button type="button" onclick="toggleGridCalibPanel()" style="border:1px solid #cbd5e1; background:#f8fafc; color:#334155; border-radius:12px; padding:3px 9px; font-size:0.72rem; font-weight:600; cursor:pointer;">🎯 ปรับจูนตำแหน่งช่อง</button>
+      </div>
+      <div id="gridCalibPanel" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:9px 10px; margin-bottom:10px; font-size:0.75rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong>🎯 ปรับจูนตำแหน่งวงกลม (บันทึกแยกตามแบบฟอร์ม)</strong>
+          <button type="button" onclick="resetGridCalib()" style="border:none; background:none; color:var(--danger); font-size:0.72rem; cursor:pointer; font-weight:600;">↺ รีเซ็ต 0</button>
+        </div>
+        <div class="row-grid" style="margin-bottom:4px;">
+          <div>
+            <label style="font-size:0.72rem;">เลื่อนซ้าย-ขวา (X): <strong id="calDxVal">0</strong> px</label>
+            <input type="range" id="calDx" min="-25" max="25" step="1" value="0" oninput="onGridCalibChange()">
+          </div>
+          <div>
+            <label style="font-size:0.72rem;">เลื่อนขึ้น-ลง (Y): <strong id="calDyVal">0</strong> px</label>
+            <input type="range" id="calDy" min="-25" max="25" step="1" value="0" oninput="onGridCalibChange()">
+          </div>
+        </div>
+        <div class="row-grid" style="margin-bottom:0;">
+          <div>
+            <label style="font-size:0.72rem;">ย่อ-ขยายแนวนอน: <strong id="calSxVal">100</strong>%</label>
+            <input type="range" id="calSx" min="92" max="108" step="0.5" value="100" oninput="onGridCalibChange()">
+          </div>
+          <div>
+            <label style="font-size:0.72rem;">ย่อ-ขยายแนวตั้ง: <strong id="calSyVal">100</strong>%</label>
+            <input type="range" id="calSy" min="92" max="108" step="0.5" value="100" oninput="onGridCalibChange()">
+          </div>
+        </div>
+      </div>
       <div id="matchBanner" class="match-box match-ok"></div>
 
       <div class="row-grid" style="margin-bottom:8px;">
@@ -435,8 +468,16 @@
         <button class="btn btn-amber btn-sm" onclick="startScanKeyMode()">📷 สแกนใบเฉลยจากกล้อง/รูป</button>
         <button class="btn btn-outline btn-sm" onclick="resetDefaultKey()">↺ คืนค่าเฉลยเริ่มต้น</button>
       </div>
+      <div id="keySyncStatus" style="font-size:0.74rem; color:#475569; margin-bottom:8px;"></div>
+      <div class="btn-row" style="margin-bottom:10px;">
+        <button class="btn btn-outline btn-sm" onclick="pullSubjectKeysFromSheets(true)">☁️ ดึงเฉลยจาก Sheets</button>
+        <button class="btn btn-outline btn-sm" onclick="pushAllSubjectKeysToSheets()">⬆️ ซิงก์ทุกวิชาขึ้น Sheets</button>
+      </div>
+      <button class="btn btn-outline" onclick="shareSubjectKeyLink()" style="margin-bottom:12px; font-size:0.8rem; padding:8px; border-color:var(--primary); color:var(--primary);">
+        🔗 แชร์ลิงก์เฉลยข้ามเครื่อง (iOS / Android / LINE)
+      </button>
       <div class="ans-grid" id="keyEditor"></div>
-      <button class="btn btn-primary" onclick="saveKey()">✅ บันทึกเฉลย</button>
+      <button class="btn btn-primary" onclick="saveKey()">✅ บันทึกเฉลย (เครื่อง + Google Sheets)</button>
     </div>
 
     <div class="card">
@@ -546,7 +587,7 @@
     for (const baseUrl of urls) {
       try {
         const target = method === 'GET' ? `${baseUrl}${querySuffix}` : baseUrl;
-        const opts = { method, redirect: 'follow', cache: 'no-store' };
+        const opts = { method, mode: 'cors', credentials: 'omit', redirect: 'follow', cache: 'no-store' };
         if (method === 'POST') {
           opts.headers = { 'Content-Type': 'text/plain;charset=utf-8' };
           opts.body = JSON.stringify(bodyObj || {});
@@ -812,6 +853,81 @@
   let lastDewarpedDataUrl = null;
   let lastOrigDataUrl = null;
   let showingOrig = false;
+  let lastWarpedRgba = null;
+  let lastFlipped = false;
+  let lastIsManual = false;
+  let lastAutoShift = { dx: 0, dy: 0 };
+  let lastMidBow = { dxL: 0, dyL: 0, dxR: 0, dyR: 0, ok: false };
+
+  const GRID_CALIB_STORAGE = 'omr_grid_calib_v1';
+  let gridCalibMap = safeJsonParse(localStorage.getItem(GRID_CALIB_STORAGE), {}) || {};
+
+  function getGridCalib(fid = currentFormId) {
+    const c = gridCalibMap[fid];
+    return {
+      dx: Number(c && c.dx) || 0,
+      dy: Number(c && c.dy) || 0,
+      sx: Number(c && c.sx) || 100,
+      sy: Number(c && c.sy) || 100
+    };
+  }
+
+  function applyGridTransform(pt) {
+    const cal = getGridCalib(currentFormId);
+    // แปลงพิกัดด้วยสเกลผู้ใช้ + เลื่อนผู้ใช้ + Auto-snap + แก้โค้งกลางแผ่น (ML/MR)
+    const cx0 = 400, cy0 = 537;
+    let x = cx0 + (pt.x - cx0) * (cal.sx / 100) + cal.dx + lastAutoShift.dx;
+    let y = cy0 + (pt.y - cy0) * (cal.sy / 100) + cal.dy + lastAutoShift.dy;
+    if (lastMidBow.ok) {
+      const ny = (y - 537) / 497;
+      const wMid = Math.max(0, 1 - ny * ny);
+      const tx = Math.max(0, Math.min(1, (x - 40) / 720));
+      x += wMid * (lastMidBow.dxL * (1 - tx) + lastMidBow.dxR * tx);
+      y += wMid * (lastMidBow.dyL * (1 - tx) + lastMidBow.dyR * tx);
+    }
+    return { x, y, r: pt.r };
+  }
+
+  function syncGridCalibSliders() {
+    const cal = getGridCalib(currentFormId);
+    const setEl = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setEl('calDx', cal.dx); setTxt('calDxVal', cal.dx);
+    setEl('calDy', cal.dy); setTxt('calDyVal', cal.dy);
+    setEl('calSx', cal.sx); setTxt('calSxVal', cal.sx);
+    setEl('calSy', cal.sy); setTxt('calSyVal', cal.sy);
+  }
+
+  function toggleGridCalibPanel() {
+    const p = document.getElementById('gridCalibPanel');
+    if (!p) return;
+    const show = p.style.display === 'none';
+    p.style.display = show ? 'block' : 'none';
+    if (show) syncGridCalibSliders();
+  }
+
+  function onGridCalibChange() {
+    const dx = Number(document.getElementById('calDx').value) || 0;
+    const dy = Number(document.getElementById('calDy').value) || 0;
+    const sx = Number(document.getElementById('calSx').value) || 100;
+    const sy = Number(document.getElementById('calSy').value) || 100;
+    gridCalibMap[currentFormId] = { dx, dy, sx, sy };
+    safeSetStorage(GRID_CALIB_STORAGE, JSON.stringify(gridCalibMap));
+    syncGridCalibSliders();
+    if (lastWarpedRgba) {
+      readAndRenderFromWarped(lastWarpedRgba, lastFlipped, lastIsManual, true);
+    }
+  }
+
+  function resetGridCalib() {
+    gridCalibMap[currentFormId] = { dx: 0, dy: 0, sx: 100, sy: 100 };
+    safeSetStorage(GRID_CALIB_STORAGE, JSON.stringify(gridCalibMap));
+    syncGridCalibSliders();
+    if (lastWarpedRgba) {
+      readAndRenderFromWarped(lastWarpedRgba, lastFlipped, lastIsManual, true);
+    }
+    showToast('↺ รีเซ็ตค่าปรับจูนตำแหน่งช่องเป็น 0 แล้ว');
+  }
 
   function safeJsonParse(str, fallback) {
     try { return str ? JSON.parse(str) : fallback; } catch { return fallback; }
@@ -828,19 +944,24 @@
     el._t = setTimeout(() => { el.style.display = 'none'; }, duration);
   }
 
+  let sharedAudioCtx = null;
   function playBeep(freq = 880, ms = 90) {
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+      if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(() => {});
+      const osc = sharedAudioCtx.createOscillator();
+      const gain = sharedAudioCtx.createGain();
       osc.type = 'sine'; osc.frequency.value = freq; gain.gain.value = 0.08;
-      osc.connect(gain); gain.connect(ctx.destination);
+      osc.connect(gain); gain.connect(sharedAudioCtx.destination);
       osc.start();
-      setTimeout(() => { osc.stop(); ctx.close(); }, ms);
+      setTimeout(() => { try { osc.stop(); osc.disconnect(); gain.disconnect(); } catch (e) {} }, ms);
     } catch (e) {}
   }
 
   window.onload = () => {
+    importSubjectKeyFromUrlHash();
     document.getElementById('sheetFormSelect').value = currentFormId;
     syncChoiceStyleSelectors();
     document.getElementById('subjectInput').value = currentSubject;
@@ -1070,7 +1191,14 @@
     return true;
   }
 
-  function pushSubjectKeyToSheets(entry) {
+  function setKeySyncStatus(msg, isErr = false) {
+    const el = document.getElementById('keySyncStatus');
+    if (!el) return;
+    el.style.color = isErr ? '#b45309' : '#166534';
+    el.textContent = msg;
+  }
+
+  function pushSubjectKeyToSheets(entry, notify = false) {
     const payload = {
       action: 'saveKey',
       normCode: normalizeSubjectCode(entry.subject),
@@ -1082,11 +1210,202 @@
       fullScoreMax: entry.fullScoreMax,
       updatedAt: entry.updatedAt
     };
+    const onOk = res => {
+      if (res && res.success) {
+        setKeySyncStatus(`☁️ ซิงก์เฉลยวิชา ${entry.subject} ขึ้น Google Sheets เรียบร้อยแล้ว`);
+        if (notify) showToast(`☁️ บันทึกเฉลยวิชา ${entry.subject} ลงเครื่องและ Google Sheets แล้ว`);
+      } else {
+        const reason = (res && res.message) || 'กรุณาอัปเดตและ Deploy code.gs เป็น New version';
+        setKeySyncStatus(`⚠️ บันทึกในเครื่องแล้ว แต่ยังซิงก์ขึ้น Sheets ไม่ได้: ${reason}`, true);
+      }
+    };
+    const onErr = err => {
+      setKeySyncStatus(`⚠️ บันทึกในเครื่องแล้ว (ออฟไลน์/ยังซิงก์ขึ้น Sheets ไม่ได้: ${err.message || err})`, true);
+    };
+
     if (IS_GAS) {
-      try { google.script.run.saveSubjectAnswerKey(payload); } catch (e) {}
+      try {
+        google.script.run.withSuccessHandler(onOk).withFailureHandler(onErr).saveSubjectAnswerKey(payload);
+      } catch (e) { onErr(e); }
     } else if (getGasUrl()) {
-      fetchGasJson('POST', '', payload).catch(() => {});
+      setKeySyncStatus(`⏳ กำลังซิงก์เฉลยวิชา ${entry.subject} ขึ้น Google Sheets...`);
+      fetchGasJson('POST', '', payload).then(onOk).catch(onErr);
+    } else {
+      setKeySyncStatus('💾 บันทึกในเครื่องแล้ว (หากต้องการใช้ข้ามเครื่อง ให้ตั้งค่าลิงก์ GAS หรือกดแชร์ลิงก์เฉลย)', true);
     }
+  }
+
+  function pushAllSubjectKeysToSheets() {
+    const entries = Object.values(subjectKeysMap).map(entry => ({
+      normCode: normalizeSubjectCode(entry.subject),
+      subject: entry.subject,
+      key: padKey60(entry.key),
+      activeQCount: entry.activeQCount || 40,
+      choiceCount: entry.choiceCount || 4,
+      choiceStyle: entry.choiceStyle || 'AE',
+      fullScoreMax: entry.fullScoreMax || 20,
+      updatedAt: entry.updatedAt || Date.now()
+    }));
+    if (entries.length === 0) return showToast('⚠️ ยังไม่มีเฉลยที่บันทึกไว้ในเครื่อง');
+    const payload = { action: 'saveAllKeys', keys: entries };
+    const onOk = res => {
+      if (res && res.success) {
+        setKeySyncStatus(`☁️ ซิงก์เฉลยทั้งหมด ${entries.length} วิชาขึ้น Google Sheets เรียบร้อยแล้ว`);
+        showToast(`☁️ ซิงก์เฉลยทั้งหมด ${entries.length} วิชาขึ้น Google Sheets แล้ว`);
+      } else {
+        const msg = (res && res.message) || 'กรุณาอัปเดต code.gs และ Deploy เป็น New version';
+        setKeySyncStatus(`⚠️ ซิงก์ไม่สำเร็จ: ${msg}`, true);
+        showToast('⚠️ ' + msg, 3600);
+      }
+    };
+    const onErr = err => {
+      const msg = err.message || err;
+      setKeySyncStatus(`⚠️ ซิงก์ขึ้น Google Sheets ไม่สำเร็จ: ${msg}`, true);
+      showToast('⚠️ ซิงก์ขึ้น Sheets ไม่สำเร็จ — ใช้ปุ่ม "แชร์ลิงก์เฉลยข้ามเครื่อง" แทนได้ครับ', 4000);
+    };
+    setKeySyncStatus(`⏳ กำลังซิงก์เฉลยทั้งหมด ${entries.length} วิชาขึ้น Google Sheets...`);
+    if (IS_GAS) {
+      google.script.run.withSuccessHandler(onOk).withFailureHandler(onErr).saveAllSubjectAnswerKeys(entries);
+    } else if (getGasUrl()) {
+      fetchGasJson('POST', '', payload).then(onOk).catch(onErr);
+    } else {
+      onErr({ message: 'ยังไม่ได้ตั้งลิงก์ Web App (/exec)' });
+    }
+  }
+
+  function pullSubjectKeysFromSheets(showMsg = true) {
+    const onOk = res => {
+      if (res && res.subjectKeys && Object.keys(res.subjectKeys).length > 0) {
+        mergeCloudSubjectKeys(res.subjectKeys);
+        const cnt = Object.keys(res.subjectKeys).length;
+        setKeySyncStatus(`☁️ ดึงเฉลยจาก Google Sheets สำเร็จ (${cnt} วิชา)`);
+        if (showMsg) showToast(`☁️ ดึงเฉลยจาก Google Sheets สำเร็จ (${cnt} วิชา)`);
+      } else {
+        setKeySyncStatus('ℹ️ ยังไม่มีเฉลยที่บันทึกไว้ในชีต "เฉลย_ตามรหัสวิชา"', true);
+        if (showMsg) showToast('ℹ️ ยังไม่มีเฉลยใน Google Sheets — กด "ซิงก์ทุกวิชาขึ้น Sheets" จากเครื่องเดิมได้เลย', 3500);
+      }
+    };
+    const onErr = err => {
+      setKeySyncStatus(`⚠️ ดึงเฉลยจาก Sheets ไม่สำเร็จ: ${err.message || err}`, true);
+      if (showMsg) showToast('⚠️ ดึงเฉลยไม่สำเร็จ (ตรวจสิทธิ์ Deploy GAS: Anyone)', 3600);
+    };
+    if (IS_GAS) {
+      google.script.run.withSuccessHandler(onOk).withFailureHandler(onErr).getSubjectAnswerKeys();
+    } else if (getGasUrl()) {
+      setKeySyncStatus('⏳ กำลังดึงเฉลยจาก Google Sheets...');
+      fetchGasJson('GET', '?action=keys').then(onOk).catch(onErr);
+    } else if (showMsg) {
+      showToast('⚠️ ยังไม่ได้ตั้งลิงก์ Web App (/exec)');
+    }
+  }
+
+  function encodeUtf8Base64Url(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function decodeUtf8Base64Url(b64u) {
+    let b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  async function shareSubjectKeyLink() {
+    if (!saveCurrentSubjectPreset(false)) return;
+    const norm = normalizeSubjectCode(currentSubject);
+    const entry = subjectKeysMap[norm];
+    const compact = {
+      s: entry.subject,
+      q: entry.activeQCount,
+      c: entry.choiceCount,
+      st: entry.choiceStyle,
+      f: entry.fullScoreMax,
+      k: padKey60(entry.key).slice(0, entry.activeQCount).map(v => v || '.').join('')
+    };
+    const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
+    const baseUrl = window.location.href.split('#')[0];
+    const shareUrl = `${baseUrl}#sharekey=${encoded}`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `เฉลยวิชา ${entry.subject} (${entry.activeQCount} ข้อ)`,
+          text: `เปิดลิงก์นี้เพื่อโหลดเฉลยวิชา ${entry.subject} เข้าเครื่องสแกนทันที`,
+          url: shareUrl
+        });
+        return;
+      } catch (e) {}
+    }
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast(`🔗 คัดลอกลิงก์เฉลยวิชา ${entry.subject} แล้ว — ส่งเข้า LINE เปิดบนเครื่องอื่นได้เลย`, 3600);
+        return;
+      }
+    } catch (e) {}
+
+    // Fallback สำหรับ iOS เก่า
+    const ta = document.createElement('textarea');
+    ta.value = shareUrl;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(`🔗 คัดลอกลิงก์เฉลยวิชา ${entry.subject} แล้ว — ส่งเปิดบนเครื่องอื่นได้เลย`, 3600);
+    } catch (e) {
+      prompt('คัดลอกลิงก์เฉลยด้านล่างเพื่อส่งไปเปิดบนเครื่องอื่น:', shareUrl);
+    }
+    document.body.removeChild(ta);
+  }
+
+  function importSubjectKeyFromUrlHash() {
+    try {
+      const hash = window.location.hash || '';
+      const m = hash.match(/sharekey=([A-Za-z0-9_-]+)/);
+      if (!m) return;
+      const data = JSON.parse(decodeUtf8Base64Url(m[1]));
+      if (!data || !data.s || typeof data.k !== 'string') return;
+      const norm = normalizeSubjectCode(data.s);
+      const qCnt = Math.min(TOTAL_Q, Math.max(1, Number(data.q) || data.k.length || 40));
+      const keyArr = Array(TOTAL_Q).fill('');
+      for (let i = 0; i < Math.min(TOTAL_Q, data.k.length); i++) {
+        keyArr[i] = data.k[i] === '.' ? '' : data.k[i];
+      }
+      subjectKeysMap[norm] = {
+        subject: data.s,
+        key: keyArr,
+        activeQCount: qCnt,
+        choiceCount: Math.min(5, Math.max(2, Number(data.c) || 4)),
+        choiceStyle: CHOICE_STYLES[data.st] ? data.st : 'AE',
+        fullScoreMax: Number(data.f) || 20,
+        updatedAt: Date.now()
+      };
+      persistSubjectKeysMap();
+      currentSubject = data.s;
+      safeSetStorage('omr_central_subject', currentSubject);
+      answerKey = padKey60(keyArr);
+      activeQCount = subjectKeysMap[norm].activeQCount;
+      activeChoiceCount = subjectKeysMap[norm].choiceCount;
+      currentChoiceStyle = subjectKeysMap[norm].choiceStyle;
+      fullScoreMax = subjectKeysMap[norm].fullScoreMax;
+      safeSetStorage('omr_j23202_active_q', String(activeQCount));
+      safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+      safeSetStorage('omr_central_choice_style', currentChoiceStyle);
+      safeSetStorage('omr_j23202_fullscore', String(fullScoreMax));
+      if (history && history.replaceState) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      setTimeout(() => showToast(`🎉 นำเข้าเฉลยวิชา ${data.s} (${qCnt} ข้อ) จากลิงก์เรียบร้อยแล้ว!`, 4000), 300);
+    } catch (e) {}
   }
 
   function mergeCloudSubjectKeys(cloudMap) {
@@ -1397,20 +1716,37 @@
     }
 
     try {
-      try {
-        activeStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 1600 } },
-          audio: false
-        });
-      } catch (innerErr) {
-        if (innerErr.name === 'OverconstrainedError' || innerErr.name === 'NotFoundError') {
-          activeStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } else {
-          throw innerErr;
+      const constraintsList = [
+        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false },
+        { video: { facingMode: 'environment' }, audio: false },
+        { video: true, audio: false }
+      ];
+      let lastCamErr = null;
+      for (const c of constraintsList) {
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia(c);
+          break;
+        } catch (err) {
+          lastCamErr = err;
+          if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') throw err;
         }
       }
+      if (!activeStream) throw lastCamErr || new Error('Unable to open camera');
 
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      const onStreamReady = () => {
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+          clearTimeout(camWatchdog);
+          hideCamError();
+          if (!isScanningPaused && !liveLoopTimer) startLiveLoop();
+        }
+      };
+      video.onloadedmetadata = onStreamReady;
+      video.onplaying = onStreamReady;
       video.srcObject = activeStream;
+
       torchOn = false;
       const track = activeStream.getVideoTracks()[0];
       const torchBtn = document.getElementById('btnTorch');
@@ -1426,12 +1762,8 @@
           }
         } catch (e) {}
       }
-      video.onplaying = () => {
-        clearTimeout(camWatchdog);
-        hideCamError();
-        if (!isScanningPaused) startLiveLoop();
-      };
       await video.play();
+      onStreamReady();
 
       camWatchdog = setTimeout(() => {
         if (!video.videoWidth || !video.videoHeight) {
@@ -1898,31 +2230,135 @@
     return { quad: null, blobs: lastBlobs };
   }
 
-  // ปรับตำแหน่งศูนย์กลางมุมดำ 4 มุมให้แม่นยำระดับ Sub-pixel บนภาพความละเอียดเต็ม
+  // ปรับตำแหน่งศูนย์กลางมุมดำ 4 มุมแบบ Connected-Component (ไม่โดนโต๊ะสีเข้มหรือเงาขอบกระดาษดึงเบี้ยว)
   function refineCornerFullRes(srcRgba, sw, sh, pt, radius) {
     const x0 = Math.max(0, Math.floor(pt.x - radius));
     const x1 = Math.min(sw - 1, Math.ceil(pt.x + radius));
     const y0 = Math.max(0, Math.floor(pt.y - radius));
     const y1 = Math.min(sh - 1, Math.ceil(pt.y + radius));
+    const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+    if (rw < 5 || rh < 5) return pt;
+
+    const patch = new Float32Array(rw * rh);
     let minL = 255, maxL = 0;
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const j = (y * sw + x) * 4;
+    for (let y = 0; y < rh; y++) {
+      const sy = y0 + y;
+      for (let x = 0; x < rw; x++) {
+        const j = (sy * sw + (x0 + x)) * 4;
         const lv = 0.299 * srcRgba[j] + 0.587 * srcRgba[j + 1] + 0.114 * srcRgba[j + 2];
+        patch[y * rw + x] = lv;
         if (lv < minL) minL = lv;
         if (lv > maxL) maxL = lv;
       }
     }
-    const thresh = minL + (maxL - minL) * 0.42;
-    let sumX = 0, sumY = 0, cnt = 0;
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const j = (y * sw + x) * 4;
-        const lv = 0.299 * srcRgba[j] + 0.587 * srcRgba[j + 1] + 0.114 * srcRgba[j + 2];
-        if (lv <= thresh) { sumX += x; sumY += y; cnt++; }
+    if (maxL - minL < 20) return pt;
+    const thresh = minL + (maxL - minL) * 0.44;
+
+    // หาจุดเริ่มต้นมืดที่ใกล้ pt ที่สุด (เฉพาะภายในรัศมี 45% เพื่อไม่กระโดดไปโดนขอบโต๊ะ)
+    const cxLocal = Math.round(pt.x - x0), cyLocal = Math.round(pt.y - y0);
+    const seedLim = Math.max(4, radius * 0.45);
+    let seedX = -1, seedY = -1, bestScore = 1e9;
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        const lv = patch[y * rw + x];
+        if (lv > thresh) continue;
+        const d = Math.hypot(x - cxLocal, y - cyLocal);
+        if (d > seedLim) continue;
+        const sc = d * 2 + (lv - minL) * 0.15;
+        if (sc < bestScore) { bestScore = sc; seedX = x; seedY = y; }
       }
     }
-    return cnt > 15 ? { x: sumX / cnt, y: sumY / cnt } : pt;
+    if (seedX < 0) return pt;
+
+    // Flood-fill เฉพาะก้อนสี่เหลี่ยมดำมุมนั้นก้อนเดียว
+    const vis = new Uint8Array(rw * rh);
+    const stack = new Int32Array(rw * rh);
+    let sp = 0;
+    const sIdx = seedY * rw + seedX;
+    stack[sp++] = sIdx;
+    vis[sIdx] = 1;
+    let sumX = 0, sumY = 0, cnt = 0, touchesBorder = 0;
+    while (sp > 0) {
+      const idx = stack[--sp];
+      const ly = (idx / rw) | 0;
+      const lx = idx - ly * rw;
+      sumX += (x0 + lx); sumY += (y0 + ly); cnt++;
+      if (lx === 0 || lx === rw - 1 || ly === 0 || ly === rh - 1) touchesBorder++;
+      if (lx > 0) { const ni = idx - 1; if (!vis[ni] && patch[ni] <= thresh) { vis[ni] = 1; stack[sp++] = ni; } }
+      if (lx < rw - 1) { const ni = idx + 1; if (!vis[ni] && patch[ni] <= thresh) { vis[ni] = 1; stack[sp++] = ni; } }
+      if (ly > 0) { const ni = idx - rw; if (!vis[ni] && patch[ni] <= thresh) { vis[ni] = 1; stack[sp++] = ni; } }
+      if (ly < rh - 1) { const ni = idx + rw; if (!vis[ni] && patch[ni] <= thresh) { vis[ni] = 1; stack[sp++] = ni; } }
+    }
+    // ถ้าก้อนมืดล้นติดขอบกรอบมากเกินไป (อาจเป็นขอบโต๊ะ) ให้ใช้พิกัดเดิม
+    if (cnt < 12 || touchesBorder > Math.max(rw, rh) * 0.45) return pt;
+    const nx = sumX / cnt, ny = sumY / cnt;
+    if (Math.hypot(nx - pt.x, ny - pt.y) > radius * 0.55) return pt;
+    return { x: nx, y: ny };
+  }
+
+  // วัดความโค้งกึ่งกลางแผ่นจากสี่เหลี่ยมดำ ML (40,537) และ MR (760,537) เพื่อลดอาการกระดาษงอ/เลนส์บวม
+  function measureMidpointBow(warpedRgba) {
+    const ml0 = { x: 40, y: 537 }, mr0 = { x: 760, y: 537 };
+    const ml = refineCornerFullRes(warpedRgba, CANON_W, CANON_H, ml0, 30);
+    const mr = refineCornerFullRes(warpedRgba, CANON_W, CANON_H, mr0, 30);
+    const dxL = ml.x - ml0.x, dyL = ml.y - ml0.y;
+    const dxR = mr.x - mr0.x, dyR = mr.y - mr0.y;
+    const ok = Math.hypot(dxL, dyL) <= 18 && Math.hypot(dxR, dyR) <= 18 && (Math.hypot(dxL, dyL) > 0.2 || Math.hypot(dxR, dyR) > 0.2);
+    return ok ? { dxL, dyL, dxR, dyR, ok: true } : { dxL: 0, dyL: 0, dxR: 0, dyR: 0, ok: false };
+  }
+
+  // ปรับจูนพิกัดวงกลมอัตโนมัติ (Micro-Alignment) จากขอบวงกลมที่พิมพ์อยู่บนกระดาษจริง (±10 px)
+  function autoAlignBubbleGrid(ink, form) {
+    const scQ = Math.min(activeQCount, form.scannableQ);
+    const nC = Math.min(activeChoiceCount, form.choices.length);
+    const samples = [];
+    const step = Math.max(1, Math.floor(scQ / 10));
+    for (let q = 0; q < scQ; q += step) {
+      samples.push(getAnsPos(q, 0));
+      if (nC > 2) samples.push(getAnsPos(q, nC - 1));
+    }
+    const evalShift = (dx, dy) => {
+      let total = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const b = samples[i];
+        const cx = b.x + dx, cy = b.y + dy, r = b.r;
+        // วัดความมืดที่ขอบวงกลมพิมพ์ (r * 0.92) เทียบกับพื้นขาวรอบนอก (r * 1.32)
+        let rimSum = 0, outSum = 0;
+        const dirs = 8;
+        for (let d = 0; d < dirs; d++) {
+          const ang = (d * Math.PI * 2) / dirs;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const rx = Math.round(cx + ca * r * 0.92), ry = Math.round(cy + sa * r * 0.92);
+          const ox = Math.round(cx + ca * r * 1.32), oy = Math.round(cy + sa * r * 1.32);
+          if (rx >= 0 && rx < CANON_W && ry >= 0 && ry < CANON_H) rimSum += ink[ry * CANON_W + rx];
+          if (ox >= 0 && ox < CANON_W && oy >= 0 && oy < CANON_H) outSum += ink[oy * CANON_W + ox];
+        }
+        // ยิ่งขอบวงกลมเข้มกว่าพื้นรอบนอกมาก ยิ่งตรงตำแหน่งวงกลมจริง
+        total += (outSum - rimSum);
+      }
+      return total / Math.max(1, samples.length);
+    };
+
+    const baseScore = evalShift(0, 0);
+    let bestDx = 0, bestDy = 0, bestSc = baseScore;
+    for (let dy = -10; dy <= 10; dy += 2) {
+      for (let dx = -10; dx <= 10; dx += 2) {
+        const sc = evalShift(dx, dy);
+        if (sc > bestSc) { bestSc = sc; bestDx = dx; bestDy = dy; }
+      }
+    }
+    const cDx = bestDx, cDy = bestDy;
+    for (let dy = cDy - 1; dy <= cDy + 1; dy++) {
+      for (let dx = cDx - 1; dx <= cDx + 1; dx++) {
+        const sc = evalShift(dx, dy);
+        if (sc > bestSc) { bestSc = sc; bestDx = dx; bestDy = dy; }
+      }
+    }
+    // ใช้ค่าชดเชยเมื่อช่วยให้ตรงขอบวงกลมชัดขึ้นจริงเท่านั้น
+    if (bestSc > baseScore + 18) {
+      return { dx: bestDx, dy: bestDy };
+    }
+    return { dx: 0, dy: 0 };
   }
 
   // ==================== HOMOGRAPHY & BILINEAR DEWARP ====================
@@ -2296,8 +2732,23 @@
       ink = computeInkMap(warpedRgba, CANON_W, CANON_H);
     }
 
-    const outImg = new ImageData(warpedRgba, CANON_W, CANON_H);
+    lastWarpedRgba = new Uint8ClampedArray(warpedRgba);
+    lastFlipped = flipped;
+    lastIsManual = isManual;
+    lastMidBow = measureMidpointBow(lastWarpedRgba);
+    const form0 = getActiveForm();
+    lastAutoShift = autoAlignBubbleGrid(ink, form0);
+    syncGridCalibSliders();
+    readAndRenderFromWarped(lastWarpedRgba, flipped, isManual, false);
+  }
+
+  function readAndRenderFromWarped(warpedRgba, flipped, isManual, isRecalib = false) {
+    const preview = document.getElementById('previewCanvas');
+    preview.width = CANON_W; preview.height = CANON_H;
+    const pctx = preview.getContext('2d');
+    const outImg = new ImageData(new Uint8ClampedArray(warpedRgba), CANON_W, CANON_H);
     pctx.putImageData(outImg, 0, 0);
+    const ink = computeInkMap(warpedRgba, CANON_W, CANON_H);
 
     const form = getActiveForm();
     const formChoices = ALL_CANON_CHOICES.slice(0, Math.min(activeChoiceCount, form.choices.length));
@@ -2308,7 +2759,7 @@
     const idOverlays = [];
     if (form.hasIdGrid) {
       for (let col = 0; col < 5; col++) {
-        const res = evalBubbleGroup(ink, Array.from({ length: 10 }, (_, d) => getIdPos(col, d)), 0.19, 0.28);
+        const res = evalBubbleGroup(ink, Array.from({ length: 10 }, (_, d) => applyGridTransform(getIdPos(col, d))), 0.19, 0.28);
         idDigits.push(res.selectedIdx >= 0 ? String(res.selectedIdx) : '');
         if (res.isDouble) idDouble = true;
         idOverlays.push(res);
@@ -2322,7 +2773,7 @@
     const ansOverlays = [];
     const scanLimit = Math.min(activeQCount, form.scannableQ);
     for (let q = 0; q < scanLimit; q++) {
-      const qRes = evalBubbleGroup(ink, Array.from({ length: formChoices.length }, (_, c) => getAnsPos(q, c)));
+      const qRes = evalBubbleGroup(ink, Array.from({ length: formChoices.length }, (_, c) => applyGridTransform(getAnsPos(q, c))));
       currentAnswers[q] = qRes.selectedIdx >= 0 ? formChoices[qRes.selectedIdx] : '';
       currentDoubles[q] = qRes.isDouble;
       ansOverlays.push(qRes);
@@ -2363,6 +2814,10 @@
       const keyIdx = formChoices.indexOf(answerKey[q]);
       const selIdx = formChoices.indexOf(currentAnswers[q]);
       const ms = ansOverlays[q].measured;
+      // วาดวงเล็งสีฟ้าจางๆ ทุกช่องเพื่อให้ครูเห็นทันทีว่าตำแหน่งตรงวงกลมจริงหรือไม่
+      for (let c = 0; c < ms.length; c++) {
+        drawRing(ms[c], 'rgba(6, 182, 212, 0.45)', 1.5, 0);
+      }
       if (keyIdx >= 0) drawRing(ms[keyIdx], '#16a34a', 4, 3);
       if (selIdx >= 0 && selIdx !== keyIdx) drawRing(ms[selIdx], '#dc2626', 4, 3);
       if (currentDoubles[q] && selIdx >= 0) drawRing(ms[selIdx], '#f59e0b', 5, 5);
@@ -2379,7 +2834,7 @@
     document.getElementById('resultBox').style.display = 'block';
 
     document.getElementById('alignStatus').innerHTML =
-      `<span class="align-badge align-ok">🎯 ${isManual ? 'ปรับภาพตรงจาก 4 มุมที่วางเองสำเร็จ' : 'จับมุม ZipGrade 4 มุม & ปรับภาพตรงสำเร็จ'}${flipped ? ' (หมุนภาพตั้งตรงให้อัตโนมัติ)' : ''}</span>`;
+      `<span class="align-badge align-ok">🎯 ${isManual ? 'ปรับภาพตรงจาก 4 มุมที่วางเองสำเร็จ' : 'จับ 4 มุม & จัดแนววงกลมอัตโนมัติสำเร็จ'}${flipped ? ' (หมุนตั้งตรงแล้ว)' : ''}${(lastAutoShift.dx || lastAutoShift.dy) ? ` (ชดเชย ${lastAutoShift.dx},${lastAutoShift.dy}px)` : ''}</span>`;
 
     // จับคู่นักเรียนจากรหัสนักเรียนที่อ่านได้
     document.getElementById('stuIdInput').value = detectedStuId;
@@ -2415,7 +2870,7 @@
     }
     document.getElementById('warnSummary').textContent = warns.length > 0 ? `⚠️ ตรวจพบ: ${warns.join(' • ')}` : '';
 
-    if (isKeyMode) return;
+    if (isKeyMode || isRecalib) return;
 
     const autoOn = document.getElementById('autoQueueToggle').checked;
     const allowUnmatched = document.getElementById('allowUnmatchedToggle').checked;
@@ -2622,7 +3077,7 @@
     a.href = URL.createObjectURL(blob);
     a.download = `ผลสอบ_รรจอมทอง_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
   function syncAllToSheets() {
@@ -2680,7 +3135,7 @@
 
   function saveKey() {
     if (saveCurrentSubjectPreset(true)) {
-      showToast(`✅ บันทึกเฉลยวิชา ${currentSubject} (${activeQCount} ข้อ • ${getChoiceRangeText()}) เรียบร้อยแล้ว`);
+      showToast(`💾 บันทึกเฉลยวิชา ${currentSubject} (${activeQCount} ข้อ • ${getChoiceRangeText()}) แล้ว`);
     }
   }
 
