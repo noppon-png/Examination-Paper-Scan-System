@@ -2435,24 +2435,80 @@
     return ink;
   }
 
-  // ตรวจกลับหัว 180° จากจุดสี่เหลี่ยมดำด้านล่าง (292,1034) และ (508,1034) ซึ่งด้านบนไม่มี
-  function checkUpsideDown(ink) {
-    const meanPatch = (cx, cy, rad) => {
-      let s = 0, c = 0;
-      for (let y = cy - rad; y <= cy + rad; y++) {
-        const ro = y * CANON_W;
-        for (let x = cx - rad; x <= cx + rad; x++) { s += ink[ro + x]; c++; }
-      }
-      return c > 0 ? s / c : 255;
-    };
-    if (currentFormId === 'form50') {
-      const botDark = meanPatch(400, 1034, 9);
-      const topDark = meanPatch(400, 40, 9);
-      return (topDark + 25 < botDark);
+  // ตรวจกลับหัว 180° และรู้จำชนิดแบบฟอร์ม ZipGrade อัตโนมัติจากจุดสี่เหลี่ยมดำขอบบน/ล่าง
+  function meanInkPatch(ink, cx, cy, rad) {
+    let s = 0, c = 0;
+    const y0 = Math.max(0, cy - rad), y1 = Math.min(CANON_H - 1, cy + rad);
+    const x0 = Math.max(0, cx - rad), x1 = Math.min(CANON_W - 1, cx + rad);
+    for (let y = y0; y <= y1; y++) {
+      const ro = y * CANON_W;
+      for (let x = x0; x <= x1; x++) { s += ink[ro + x]; c++; }
     }
-    const botDark = (meanPatch(292, 1034, 8) + meanPatch(508, 1034, 8)) / 2;
-    const topDark = (meanPatch(292, 40, 8) + meanPatch(508, 40, 8)) / 2;
-    return (topDark + 25 < botDark);
+    return c > 0 ? s / c : 255;
+  }
+
+  function detectOrientationAndFamily(ink) {
+    // form50 (0580) มีจุดดำเดี่ยวตรงกลางล่าง (400, 1034)
+    // form40 (0805) และ form60 (0470) มีจุดดำคู่ล่าง (292, 1034) และ (508, 1034)
+    const botMid = meanInkPatch(ink, 400, 1034, 8);
+    const topMid = meanInkPatch(ink, 400, 40, 8);
+    const botPair = (meanInkPatch(ink, 292, 1034, 8) + meanInkPatch(ink, 508, 1034, 8)) / 2;
+    const topPair = (meanInkPatch(ink, 292, 40, 8) + meanInkPatch(ink, 508, 40, 8)) / 2;
+
+    const midScoreBot = botPair - botMid; // > 0 แปลว่ากลางล่างมืดกว่าข้างๆ (form50 ตั้งตรง)
+    const midScoreTop = topPair - topMid; // > 0 แปลว่ากลางบนมืดกว่าข้างๆ (form50 กลับหัว)
+    const pairScoreBot = botMid - botPair; // > 0 แปลว่าคู่ล่างมืดกว่ากลางล่าง (form40/60 ตั้งตรง)
+    const pairScoreTop = topMid - topPair; // > 0 แปลว่าคู่บนมืดกว่ากลางบน (form40/60 กลับหัว)
+
+    const bestMid = Math.max(midScoreBot, midScoreTop);
+    const bestPair = Math.max(pairScoreBot, pairScoreTop);
+
+    if (bestMid > bestPair && bestMid > 28) {
+      return { flipped: midScoreTop > midScoreBot + 15, family: 'form50' };
+    }
+    if (bestPair > 28) {
+      return { flipped: pairScoreTop > pairScoreBot + 15, family: 'pair' };
+    }
+    // fallback กรณีแสงอ่อนมาก
+    if (currentFormId === 'form50') return { flipped: topMid + 25 < botMid, family: 'form50' };
+    return { flipped: topPair + 25 < botPair, family: 'pair' };
+  }
+
+  function scoreFormBubbleFit(ink, fid) {
+    const saved = currentFormId;
+    currentFormId = fid;
+    const f = SHEET_FORMS[fid];
+    const step = Math.max(1, Math.floor(f.scannableQ / 12));
+    let total = 0, cnt = 0;
+    for (let q = 0; q < f.scannableQ; q += step) {
+      for (const c of [0, f.choices.length - 1]) {
+        const b = getAnsPos(q, c);
+        let rimSum = 0, outSum = 0;
+        for (let d = 0; d < 8; d++) {
+          const ang = (d * Math.PI * 2) / 8;
+          const rx = Math.round(b.x + Math.cos(ang) * b.r * 0.92);
+          const ry = Math.round(b.y + Math.sin(ang) * b.r * 0.92);
+          const ox = Math.round(b.x + Math.cos(ang) * b.r * 1.32);
+          const oy = Math.round(b.y + Math.sin(ang) * b.r * 1.32);
+          if (rx >= 0 && rx < CANON_W && ry >= 0 && ry < CANON_H) rimSum += ink[ry * CANON_W + rx];
+          if (ox >= 0 && ox < CANON_W && oy >= 0 && oy < CANON_H) outSum += ink[oy * CANON_W + ox];
+        }
+        total += (outSum - rimSum);
+        cnt++;
+      }
+    }
+    currentFormId = saved;
+    return total / Math.max(1, cnt);
+  }
+
+  function autoDetectZipGradeForm(ink, family) {
+    if (family === 'form50') return 'form50';
+    // แยก form40 กับ form60 ด้วยความตรงของขอบวงกลมพิมพ์
+    const s40 = scoreFormBubbleFit(ink, 'form40');
+    const s60 = scoreFormBubbleFit(ink, 'form60');
+    if (s60 > s40 + 20) return 'form60';
+    if (s40 > s60 + 20) return 'form40';
+    return currentFormId === 'form60' ? 'form60' : 'form40';
   }
 
   // ==================== SHADOW-PROOF LOCAL-RING BUBBLE SCORER ====================
@@ -2510,7 +2566,7 @@
       return { selectedIdx: -1, isDouble: false, measured };
     }
     const isDouble = Boolean(
-      sec && sec.inkScore >= 0.22 && sec.darkFrac >= 0.30 && sec.inkScore >= best.inkScore * 0.48
+      sec && sec.inkScore >= 0.27 && sec.darkFrac >= 0.38 && sec.inkScore >= best.inkScore * 0.56
     );
     return { selectedIdx: best.idx, isDouble, measured };
   }
@@ -2724,12 +2780,32 @@
     let warpedRgba = warpToCanonical(srcRgba, sw, sh, fullQuad);
     let ink = computeInkMap(warpedRgba, CANON_W, CANON_H);
 
-    let flipped = false;
-    if (checkUpsideDown(ink)) {
-      flipped = true;
+    const orient = detectOrientationAndFamily(ink);
+    let flipped = orient.flipped;
+    if (flipped) {
       fullQuad = [fullQuad[2], fullQuad[3], fullQuad[0], fullQuad[1]];
       warpedRgba = warpToCanonical(srcRgba, sw, sh, fullQuad);
       ink = computeInkMap(warpedRgba, CANON_W, CANON_H);
+    }
+
+    // สลับแบบฟอร์ม ZipGrade อัตโนมัติถ้าตรวจพบว่ากระดาษเป็นคนละรุ่นกับที่เลือกไว้ (คงเฉลยตามรหัสวิชาไว้เหมือนเดิม)
+    const detectedFormId = autoDetectZipGradeForm(ink, orient.family);
+    if (detectedFormId && detectedFormId !== currentFormId && SHEET_FORMS[detectedFormId]) {
+      currentFormId = detectedFormId;
+      safeSetStorage('omr_active_sheet_form', currentFormId);
+      const sel = document.getElementById('sheetFormSelect');
+      if (sel) sel.value = currentFormId;
+      if (!getSubjectPreset(currentSubject)) {
+        activeQCount = SHEET_FORMS[currentFormId].defaultQ;
+        activeChoiceCount = SHEET_FORMS[currentFormId].choices.length;
+        document.getElementById('activeQInput').value = String(activeQCount);
+        safeSetStorage('omr_j23202_active_q', String(activeQCount));
+        safeSetStorage('omr_central_choice_count', String(activeChoiceCount));
+      }
+      syncActiveQLabels();
+      renderKeyEditor();
+      updateScorePreviewEx();
+      showToast(`📄 ตรวจพบแบบฟอร์ม ${SHEET_FORMS[currentFormId].label} — สลับพิกัดให้อัตโนมัติ`, 3000);
     }
 
     lastWarpedRgba = new Uint8ClampedArray(warpedRgba);
