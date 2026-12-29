@@ -92,7 +92,7 @@
       position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover;
     }
     #liveOverlay { z-index: 3; pointer-events: none; }
-    #previewCanvas { display: none; z-index: 5; object-fit: contain; background: #0f172a; }
+    #previewCanvas { display: none; z-index: 5; object-fit: contain; background: #0f172a; touch-action: none; }
 
     .guide-hud {
       position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
@@ -293,11 +293,23 @@
         <div class="btn-row">
           <button class="btn btn-amber btn-sm" onclick="document.getElementById('nativeCamInput').click()">📷 กล้องมือถือ</button>
           <button class="btn btn-outline btn-sm" onclick="document.getElementById('photoInput').click()">📂 เลือกรูปจากคลัง</button>
+          <button class="btn btn-outline btn-sm" id="btnTorch" onclick="toggleTorch()" style="display:none; flex:0.65;">💡 แฟลช</button>
+        </div>
+      </div>
+
+      <div class="btn-stack" id="manualCornerBar" style="display:none; margin-bottom:8px;">
+        <div style="font-size:0.76rem; color:#92400e; background:#fef3c7; border:1px solid #f59e0b; border-radius:8px; padding:7px 10px;">
+          📐 <strong>โหมดวาง 4 มุมเอง:</strong> ลากวงกลมเขียว <strong>1–4</strong> ไปวางทับสี่เหลี่ยมดำ 4 มุมนอก แล้วกดปุ่มตรวจด้านล่าง
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-success btn-sm" onclick="confirmManualCorners()">✅ ตรวจจาก 4 มุมนี้</button>
+          <button class="btn btn-outline btn-sm" onclick="resetCamera()">🔄 ถ่ายใหม่</button>
         </div>
       </div>
 
       <div class="btn-row" id="afterScanBtns" style="display:none;">
         <button class="btn btn-outline btn-sm" id="btnToggleView" onclick="togglePreviewView()">👁️ ดูภาพต้นฉบับ</button>
+        <button class="btn btn-outline btn-sm" id="btnManualAdjust" onclick="enterManualCornerMode()">📐 ปรับ 4 มุม</button>
         <button class="btn btn-primary btn-sm" id="btnRetake" onclick="resetCamera()">🔄 สแกนใบถัดไป</button>
       </div>
     </div>
@@ -783,8 +795,14 @@
   let liveLoopTimer = null;
   let isScanningPaused = false;
   let stableLockCount = 0;
+  let missedFrameCount = 0;
   let prevLockedPts = null;
   let autoResetTimer = null;
+  let torchOn = false;
+  let manualCornerMode = false;
+  let manualCorners = null; // [{x,y} x 4] in srcCanvas coords
+  let draggingCornerIdx = -1;
+  let lastQuadFullRes = null;
 
   const detCanvas = document.createElement('canvas');
   const detCtx = detCanvas.getContext('2d', { willReadFrequently: true });
@@ -842,6 +860,7 @@
       document.getElementById('rosterInfo').textContent = `รายชื่อในเครื่อง: ${rosterData.length} คน`;
     }
     fetchRosterFromSheets(false);
+    initManualCornerEvents();
     startCamera();
   };
 
@@ -1392,6 +1411,21 @@
       }
 
       video.srcObject = activeStream;
+      torchOn = false;
+      const track = activeStream.getVideoTracks()[0];
+      const torchBtn = document.getElementById('btnTorch');
+      if (track && typeof track.getCapabilities === 'function') {
+        try {
+          const caps = track.getCapabilities();
+          if (caps && caps.torch && torchBtn) {
+            torchBtn.style.display = 'flex';
+            torchBtn.textContent = '💡 แฟลช';
+          }
+          if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+            track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }
+        } catch (e) {}
+      }
       video.onplaying = () => {
         clearTimeout(camWatchdog);
         hideCamError();
@@ -1416,11 +1450,27 @@
     }
   }
 
+  async function toggleTorch() {
+    if (!activeStream) return;
+    const track = activeStream.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      torchOn = !torchOn;
+      await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+      const btn = document.getElementById('btnTorch');
+      if (btn) btn.textContent = torchOn ? '🔦 ปิดแฟลช' : '💡 แฟลช';
+    } catch (e) {
+      torchOn = false;
+      showToast('⚠️ อุปกรณ์นี้ไม่รองรับการเปิดแฟลชในเบราว์เซอร์');
+    }
+  }
+
   function startLiveLoop() {
     stopLiveLoop();
     stableLockCount = 0;
+    missedFrameCount = 0;
     prevLockedPts = null;
-    liveLoopTimer = setInterval(runLiveDetectionTick, 220);
+    liveLoopTimer = setInterval(runLiveDetectionTick, 200);
   }
 
   function stopLiveLoop() {
@@ -1432,18 +1482,38 @@
     }
   }
 
-  function runLiveDetectionTick() {
-    if (isScanningPaused) return;
-    const video = document.getElementById('video');
-    if (!video || !video.videoWidth || !video.videoHeight) return;
+  function drawZipGradeGuideFrame(octx, rectW, rectH, isLocked) {
+    // กรอบเล็ง 4 มุมแบบ ZipGrade (สัดส่วน ~1 : 1.38)
+    const padX = rectW * 0.11;
+    const boxW = rectW - padX * 2;
+    const boxH = Math.min(rectH * 0.80, boxW * 1.36);
+    const gx0 = (rectW - boxW) / 2;
+    const gy0 = (rectH - boxH) / 2;
+    const gx1 = gx0 + boxW;
+    const gy1 = gy0 + boxH;
+    const bLen = Math.min(28, boxW * 0.11);
 
-    const ov = document.getElementById('liveOverlay');
+    octx.save();
+    octx.strokeStyle = isLocked ? 'rgba(34, 197, 94, 0.95)' : 'rgba(255, 255, 255, 0.72)';
+    octx.lineWidth = isLocked ? 3.5 : 2.5;
+    const corners = [
+      [gx0, gy0, 1, 1],
+      [gx1, gy0, -1, 1],
+      [gx1, gy1, -1, -1],
+      [gx0, gy1, 1, -1]
+    ];
+    corners.forEach(([x, y, dx, dy]) => {
+      octx.beginPath();
+      octx.moveTo(x + dx * bLen, y);
+      octx.lineTo(x, y);
+      octx.lineTo(x, y + dy * bLen);
+      octx.stroke();
+    });
+    octx.restore();
+  }
+
+  function getVideoViewportCrop(video, rectW, rectH) {
     const vw = video.videoWidth, vh = video.videoHeight;
-    const rectW = ov.clientWidth || 360, rectH = ov.clientHeight || 480;
-    if (ov.width !== rectW || ov.height !== rectH) { ov.width = rectW; ov.height = rectH; }
-    const octx = ov.getContext('2d');
-    octx.clearRect(0, 0, rectW, rectH);
-
     const targetRatio = rectW / rectH;
     let sx = 0, sy = 0, sw = vw, sh = vh;
     if (vw / vh > targetRatio) {
@@ -1451,8 +1521,22 @@
     } else {
       sh = vw / targetRatio; sy = (vh - sh) / 2;
     }
+    return { sx, sy, sw, sh };
+  }
 
-    const dw = 270, dh = 360;
+  function runLiveDetectionTick() {
+    if (isScanningPaused) return;
+    const video = document.getElementById('video');
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const ov = document.getElementById('liveOverlay');
+    const rectW = ov.clientWidth || 360, rectH = ov.clientHeight || 480;
+    if (ov.width !== rectW || ov.height !== rectH) { ov.width = rectW; ov.height = rectH; }
+    const octx = ov.getContext('2d');
+    octx.clearRect(0, 0, rectW, rectH);
+
+    const { sx, sy, sw, sh } = getVideoViewportCrop(video, rectW, rectH);
+    const dw = 360, dh = 480;
     if (detCanvas.width !== dw || detCanvas.height !== dh) { detCanvas.width = dw; detCanvas.height = dh; }
     detCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
     const imgData = detCtx.getImageData(0, 0, dw, dh).data;
@@ -1462,9 +1546,11 @@
     const mapX = x => (x / dw) * rectW;
     const mapY = y => (y / dh) * rectH;
 
+    drawZipGradeGuideFrame(octx, rectW, rectH, Boolean(det && det.quad));
+
     if (det && det.blobs) {
-      octx.fillStyle = 'rgba(6, 182, 212, 0.65)';
-      det.blobs.slice(0, 12).forEach(b => {
+      octx.fillStyle = 'rgba(6, 182, 212, 0.7)';
+      det.blobs.slice(0, 16).forEach(b => {
         octx.beginPath();
         octx.arc(mapX(b.cx), mapY(b.cy), 3.5, 0, Math.PI * 2);
         octx.fill();
@@ -1472,6 +1558,7 @@
     }
 
     if (det && det.quad) {
+      missedFrameCount = 0;
       const pts = det.quad.map(p => ({ x: mapX(p.cx), y: mapY(p.cy) }));
       octx.strokeStyle = '#22c55e';
       octx.lineWidth = 3.5;
@@ -1490,46 +1577,55 @@
       let stable = false;
       if (prevLockedPts) {
         const maxShift = Math.max(...pts.map((p, i) => Math.hypot(p.x - prevLockedPts[i].x, p.y - prevLockedPts[i].y)));
-        stable = maxShift < 22;
+        stable = maxShift < 28;
       }
       prevLockedPts = pts;
       stableLockCount = stable ? stableLockCount + 1 : 1;
 
       hud.classList.add('locked');
       if (document.getElementById('autoScanToggle').checked) {
-        hud.textContent = `🎯 ล็อกมุม ZipGrade ได้แล้ว! ค้างนิ่ง (${Math.min(stableLockCount, 2)}/2)`;
+        hud.textContent = `🎯 ล็อก 4 มุมได้แล้ว! ค้างนิ่ง (${Math.min(stableLockCount, 2)}/2)`;
         if (stableLockCount >= 2) {
-          captureFromVideo();
+          captureFromVideo(det.quad.map(p => ({ x: p.cx / dw, y: p.cy / dh })));
         }
       } else {
         hud.textContent = '🎯 ล็อกมุมครบ 4 มุม — กดปุ่มสแกนได้เลย!';
       }
     } else {
-      stableLockCount = 0;
-      prevLockedPts = null;
+      missedFrameCount++;
+      if (missedFrameCount > 1) {
+        stableLockCount = 0;
+        prevLockedPts = null;
+      }
       hud.classList.remove('locked');
       const cnt = det && det.blobs ? det.blobs.length : 0;
       hud.textContent = cnt > 0
-        ? `กำลังหามุมดำ... (พบวัตถุคล้ายมุม ${cnt} จุด)`
-        : 'เล็งให้เห็นสี่เหลี่ยมดำนอกครบทั้ง 4 มุม';
+        ? `กำลังหามุมดำ... (พบวัตถุคล้ายมุม ${cnt} จุด) • ขยับให้อยู่ในกรอบ`
+        : 'วางกระดาษให้อยู่ในกรอบเล็งทั้ง 4 มุม';
     }
   }
 
   // ==================== CAPTURE / UPLOAD FULL-RES PIPELINE ====================
-  function captureFromVideo() {
+  function captureFromVideo(normQuadHint = null) {
     const video = document.getElementById('video');
     if (!video.videoWidth || !video.videoHeight) {
       showToast('⚠️ กล้องสดยังไม่พร้อม — เปิดกล้องมือถือให้ครับ');
       document.getElementById('nativeCamInput').click();
       return;
     }
-    const vw = video.videoWidth, vh = video.videoHeight;
-    const maxDim = 1200;
-    const scale = Math.min(1, maxDim / Math.max(vw, vh));
-    const sw = Math.round(vw * scale), sh = Math.round(vh * scale);
+    const ov = document.getElementById('liveOverlay');
+    const rectW = (ov && ov.clientWidth) || 360;
+    const rectH = (ov && ov.clientHeight) || 480;
+    const { sx, sy, sw: cropW, sh: cropH } = getVideoViewportCrop(video, rectW, rectH);
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
+    const sw = Math.round(cropW * scale), sh = Math.round(cropH * scale);
     srcCanvas.width = sw; srcCanvas.height = sh;
-    srcCtx.drawImage(video, 0, 0, sw, sh);
-    processSourceCanvas(srcCanvas, sw, sh);
+    srcCtx.drawImage(video, sx, sy, cropW, cropH, 0, 0, sw, sh);
+    const hintQuad = Array.isArray(normQuadHint)
+      ? normQuadHint.map(p => ({ x: p.x * sw, y: p.y * sh }))
+      : null;
+    processSourceCanvas(srcCanvas, sw, sh, hintQuad);
   }
 
   async function handlePhotoUpload(e) {
@@ -1570,7 +1666,7 @@
     img.src = objUrl;
   }
 
-  // ==================== ZIPGRADE 4-CORNER + MIDPOINT FIDUCIAL DETECTOR ====================
+  // ==================== ZIPGRADE 4-CORNER + MIDPOINT FIDUCIAL DETECTOR (MULTI-PASS) ====================
   function detectSheetFullFrame(data, w, h) {
     const n = w * h;
     const lum = new Float32Array(n);
@@ -1594,88 +1690,10 @@
 
     const rWin = Math.max(10, Math.round(Math.min(w, h) / 14));
     const bin = new Uint8Array(n);
-    for (let y = 0; y < h; y++) {
-      const y0 = y - rWin > 0 ? y - rWin : 0;
-      const y1 = (y + rWin < h ? y + rWin : h - 1) + 1;
-      const r0 = y0 * stride, r1 = y1 * stride;
-      const rowOff = y * w;
-      for (let x = 0; x < w; x++) {
-        const x0 = x - rWin > 0 ? x - rWin : 0;
-        const x1 = (x + rWin < w ? x + rWin : w - 1) + 1;
-        const sum = integ[r1 + x1] - integ[r0 + x1] - integ[r1 + x0] + integ[r0 + x0];
-        const cnt = (x1 - x0) * (y1 - y0);
-        const lv = lum[rowOff + x];
-        if (lv < (sum / cnt) * 0.66 && lv < 162) {
-          bin[rowOff + x] = 1;
-        }
-      }
-    }
-
     const visited = new Uint8Array(n);
     const stack = new Int32Array(n);
-    const blobs = [];
-    const minSide = Math.max(4, Math.floor(Math.min(w, h) * 0.015));
-    const maxSide = Math.ceil(Math.min(w, h) * 0.12);
-
-    for (let start = 0; start < n; start++) {
-      if (!bin[start] || visited[start]) continue;
-      let sp = 0;
-      stack[sp++] = start;
-      visited[start] = 1;
-
-      let minX = w, maxX = -1, minY = h, maxY = -1;
-      let area = 0, sumX = 0, sumY = 0;
-
-      while (sp > 0) {
-        const idx = stack[--sp];
-        const cy = (idx / w) | 0;
-        const cx = idx - cy * w;
-        area++; sumX += cx; sumY += cy;
-        if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
-        if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
-
-        if (cx > 0) { const ni = idx - 1; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
-        if (cx < w - 1) { const ni = idx + 1; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
-        if (cy > 0) { const ni = idx - w; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
-        if (cy < h - 1) { const ni = idx + w; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
-      }
-
-      const bw = maxX - minX + 1, bh = maxY - minY + 1;
-      if (bw < minSide || bh < minSide || bw > maxSide || bh > maxSide) continue;
-      const aspect = Math.min(bw, bh) / Math.max(bw, bh);
-      const fill = area / (bw * bh);
-      if (aspect < 0.60 || fill < 0.68) continue;
-
-      const pad = Math.max(3, Math.round(Math.max(bw, bh) * 0.45));
-      const ox0 = Math.max(0, minX - pad), oy0 = Math.max(0, minY - pad);
-      const ox1 = Math.min(w - 1, maxX + pad), oy1 = Math.min(h - 1, maxY + pad);
-      let rSum = 0, rCnt = 0, bSum = 0;
-      for (let yy = oy0; yy <= oy1; yy++) {
-        const ro = yy * w;
-        for (let xx = ox0; xx <= ox1; xx++) {
-          if (xx >= minX && xx <= maxX && yy >= minY && yy <= maxY) {
-            bSum += lum[ro + xx];
-          } else {
-            rSum += lum[ro + xx]; rCnt++;
-          }
-        }
-      }
-      if (rCnt === 0) continue;
-      const contrast = (rSum / rCnt) - (bSum / (bw * bh));
-      if (contrast < 28) continue;
-
-      blobs.push({
-        cx: sumX / area, cy: sumY / area,
-        bw, bh, size: (bw + bh) / 2,
-        area, fill, aspect, contrast,
-        rank: fill * fill * fill * contrast
-      });
-    }
-
-    blobs.sort((a, b) => b.rank - a.rank);
-    const strict = blobs.filter(b => b.fill >= 0.80);
-    const cands = (strict.length >= 4 ? strict : blobs).slice(0, 22);
-    if (cands.length < 4) return { quad: null, blobs };
+    const minSide = Math.max(4, Math.floor(Math.min(w, h) * 0.014));
+    const maxSide = Math.ceil(Math.min(w, h) * 0.13);
 
     const cross = (o, a, b) => (a.cx - o.cx) * (b.cy - o.cy) - (a.cy - o.cy) * (b.cx - o.cx);
     const dist = (a, b) => Math.hypot(a.cx - b.cx, a.cy - b.cy);
@@ -1692,85 +1710,192 @@
       return [sorted[startI], sorted[(startI + 1) % 4], sorted[(startI + 2) % 4], sorted[(startI + 3) % 4]];
     }
 
-    let bestQuad = null, bestScore = -1e9;
-    const m = cands.length;
+    // 2 รอบ: รอบแรกคมชัดมาตรฐาน, รอบสองยืดหยุ่นสำหรับแสงจ้า/เงามืด/โฟกัสอ่อน
+    const passes = [
+      { ratio: 0.72, maxLum: 185, minContrast: 22, minFill: 0.60, minAspect: 0.55 },
+      { ratio: 0.81, maxLum: 208, minContrast: 13, minFill: 0.50, minAspect: 0.46 }
+    ];
 
-    for (let i = 0; i < m - 3; i++) {
-      for (let j = i + 1; j < m - 2; j++) {
-        for (let k = j + 1; k < m - 1; k++) {
-          for (let l = k + 1; l < m; l++) {
-            let q = orderQuad([cands[i], cands[j], cands[k], cands[l]]);
-            const c0 = cross(q[0], q[1], q[2]);
-            const c1 = cross(q[1], q[2], q[3]);
-            const c2 = cross(q[2], q[3], q[0]);
-            const c3 = cross(q[3], q[0], q[1]);
-            const allPos = c0 > 0 && c1 > 0 && c2 > 0 && c3 > 0;
-            const allNeg = c0 < 0 && c1 < 0 && c2 < 0 && c3 < 0;
-            if (!allPos && !allNeg) continue;
-            if (allNeg) q = [q[0], q[3], q[2], q[1]];
+    let lastBlobs = [];
+    for (let pIdx = 0; pIdx < passes.length; pIdx++) {
+      const cfg = passes[pIdx];
+      bin.fill(0);
+      visited.fill(0);
 
-            const e0 = dist(q[0], q[1]), e1 = dist(q[1], q[2]);
-            const e2 = dist(q[2], q[3]), e3 = dist(q[3], q[0]);
-            if (Math.min(e0, e1, e2, e3) < Math.min(w, h) * 0.22) continue;
-
-            const wRat = e0 / e2, hRat = e3 / e1;
-            if (wRat < 0.72 || wRat > 1.38 || hRat < 0.72 || hRat > 1.38) continue;
-
-            const avgW = (e0 + e2) / 2, avgH = (e1 + e3) / 2;
-            const aspPortrait = avgH / avgW;
-            const aspLandscape = avgW / avgH;
-            let aspErr = Math.abs(aspPortrait - EXPECTED_ASPECT);
-            let finalQ = q, usedW = avgW;
-            if (aspErr > 0.36 && Math.abs(aspLandscape - EXPECTED_ASPECT) <= 0.36) {
-              aspErr = Math.abs(aspLandscape - EXPECTED_ASPECT);
-              finalQ = [q[3], q[0], q[1], q[2]];
-              usedW = avgH;
-            }
-            if (aspErr > 0.36) continue;
-
-            let angOk = true;
-            for (let a = 0; a < 4; a++) {
-              const p0 = finalQ[a], p1 = finalQ[(a + 1) % 4], p2 = finalQ[(a + 2) % 4];
-              const v1x = p1.cx - p0.cx, v1y = p1.cy - p0.cy;
-              const v2x = p2.cx - p1.cx, v2y = p2.cy - p1.cy;
-              const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
-              if (Math.abs((v1x * v2x + v1y * v2y) / (l1 * l2)) > 0.40) { angOk = false; break; }
-            }
-            if (!angOk) continue;
-
-            const s0 = finalQ[0].size, s1 = finalQ[1].size, s2 = finalQ[2].size, s3 = finalQ[3].size;
-            const minS = Math.min(s0, s1, s2, s3), maxS = Math.max(s0, s1, s2, s3);
-            if (maxS / minS > 2.2) continue;
-            const avgS = (s0 + s1 + s2 + s3) / 4;
-            const sRatio = avgS / usedW;
-            if (sRatio < 0.020 || sRatio > 0.085) continue;
-
-            let qArea = 0;
-            for (let a = 0; a < 4; a++) {
-              const p1 = finalQ[a], p2 = finalQ[(a + 1) % 4];
-              qArea += p1.cx * p2.cy - p2.cx * p1.cy;
-            }
-            qArea = Math.abs(qArea) * 0.5;
-            const areaFrac = qArea / (w * h);
-            if (areaFrac < 0.08) continue;
-
-            // โบนัสเมื่อพบจุดดำกึ่งกลางขอบซ้าย-ขวา (ML / MR) ของใบ ZipGrade
-            const mlX = (finalQ[0].cx + finalQ[3].cx) / 2, mlY = (finalQ[0].cy + finalQ[3].cy) / 2;
-            const mrX = (finalQ[1].cx + finalQ[2].cx) / 2, mrY = (finalQ[1].cy + finalQ[2].cy) / 2;
-            const tol = usedW * 0.08;
-            const hasML = blobs.some(b => Math.hypot(b.cx - mlX, b.cy - mlY) < tol);
-            const hasMR = blobs.some(b => Math.hypot(b.cx - mrX, b.cy - mrY) < tol);
-            const midBonus = (hasML ? 15 : 0) + (hasMR ? 15 : 0);
-
-            const avgFill = (finalQ[0].fill + finalQ[1].fill + finalQ[2].fill + finalQ[3].fill) / 4;
-            const score = areaFrac * 140 + avgFill * 30 - aspErr * 40 + midBonus;
-            if (score > bestScore) { bestScore = score; bestQuad = finalQ; }
+      for (let y = 0; y < h; y++) {
+        const y0 = y - rWin > 0 ? y - rWin : 0;
+        const y1 = (y + rWin < h ? y + rWin : h - 1) + 1;
+        const r0 = y0 * stride, r1 = y1 * stride;
+        const rowOff = y * w;
+        for (let x = 0; x < w; x++) {
+          const x0 = x - rWin > 0 ? x - rWin : 0;
+          const x1 = (x + rWin < w ? x + rWin : w - 1) + 1;
+          const sum = integ[r1 + x1] - integ[r0 + x1] - integ[r1 + x0] + integ[r0 + x0];
+          const cnt = (x1 - x0) * (y1 - y0);
+          const lv = lum[rowOff + x];
+          if (lv < (sum / cnt) * cfg.ratio && lv < cfg.maxLum) {
+            bin[rowOff + x] = 1;
           }
         }
       }
+
+      const blobs = [];
+      for (let start = 0; start < n; start++) {
+        if (!bin[start] || visited[start]) continue;
+        let sp = 0;
+        stack[sp++] = start;
+        visited[start] = 1;
+
+        let minX = w, maxX = -1, minY = h, maxY = -1;
+        let area = 0, sumX = 0, sumY = 0;
+
+        while (sp > 0) {
+          const idx = stack[--sp];
+          const cy = (idx / w) | 0;
+          const cx = idx - cy * w;
+          area++; sumX += cx; sumY += cy;
+          if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+
+          if (cx > 0) { const ni = idx - 1; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
+          if (cx < w - 1) { const ni = idx + 1; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
+          if (cy > 0) { const ni = idx - w; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
+          if (cy < h - 1) { const ni = idx + w; if (bin[ni] && !visited[ni]) { visited[ni] = 1; stack[sp++] = ni; } }
+        }
+
+        const bw = maxX - minX + 1, bh = maxY - minY + 1;
+        if (bw < minSide || bh < minSide || bw > maxSide || bh > maxSide) continue;
+        const aspect = Math.min(bw, bh) / Math.max(bw, bh);
+        const fill = area / (bw * bh);
+        if (aspect < cfg.minAspect || fill < cfg.minFill) continue;
+
+        const pad = Math.max(3, Math.round(Math.max(bw, bh) * 0.45));
+        const ox0 = Math.max(0, minX - pad), oy0 = Math.max(0, minY - pad);
+        const ox1 = Math.min(w - 1, maxX + pad), oy1 = Math.min(h - 1, maxY + pad);
+        let rSum = 0, rCnt = 0, bSum = 0;
+        for (let yy = oy0; yy <= oy1; yy++) {
+          const ro = yy * w;
+          for (let xx = ox0; xx <= ox1; xx++) {
+            if (xx >= minX && xx <= maxX && yy >= minY && yy <= maxY) {
+              bSum += lum[ro + xx];
+            } else {
+              rSum += lum[ro + xx]; rCnt++;
+            }
+          }
+        }
+        if (rCnt === 0) continue;
+        const contrast = (rSum / rCnt) - (bSum / (bw * bh));
+        if (contrast < cfg.minContrast) continue;
+
+        blobs.push({
+          cx: sumX / area, cy: sumY / area,
+          bw, bh, size: (bw + bh) / 2,
+          area, fill, aspect, contrast,
+          rank: fill * fill * aspect * contrast * Math.sqrt(area)
+        });
+      }
+
+      blobs.sort((a, b) => b.rank - a.rank);
+      lastBlobs = blobs;
+      if (blobs.length < 4) continue;
+
+      // คัดเลือกตัวแทนสมดุลทั้ง 4 มุมภาพ (TL, TR, BR, BL) ป้องกันวงฝนคำตอบมาเบียดมุมจริงตกขอบ
+      const midX = w * 0.5, midY = h * 0.5;
+      const quads = [[], [], [], []];
+      for (const b of blobs) {
+        const qi = (b.cy < midY ? 0 : 2) + (b.cx < midX ? 0 : 1);
+        if (quads[qi].length < 7) quads[qi].push(b);
+      }
+      const candSet = new Set();
+      quads.forEach(arr => arr.forEach(b => candSet.add(b)));
+      for (let i = 0; i < blobs.length && candSet.size < 28; i++) candSet.add(blobs[i]);
+      const cands = Array.from(candSet);
+      if (cands.length < 4) continue;
+
+      let bestQuad = null, bestScore = -1e9;
+      const m = cands.length;
+
+      for (let i = 0; i < m - 3; i++) {
+        for (let j = i + 1; j < m - 2; j++) {
+          for (let k = j + 1; k < m - 1; k++) {
+            for (let l = k + 1; l < m; l++) {
+              let q = orderQuad([cands[i], cands[j], cands[k], cands[l]]);
+              const c0 = cross(q[0], q[1], q[2]);
+              const c1 = cross(q[1], q[2], q[3]);
+              const c2 = cross(q[2], q[3], q[0]);
+              const c3 = cross(q[3], q[0], q[1]);
+              const allPos = c0 > 0 && c1 > 0 && c2 > 0 && c3 > 0;
+              const allNeg = c0 < 0 && c1 < 0 && c2 < 0 && c3 < 0;
+              if (!allPos && !allNeg) continue;
+              if (allNeg) q = [q[0], q[3], q[2], q[1]];
+
+              const e0 = dist(q[0], q[1]), e1 = dist(q[1], q[2]);
+              const e2 = dist(q[2], q[3]), e3 = dist(q[3], q[0]);
+              if (Math.min(e0, e1, e2, e3) < Math.min(w, h) * 0.18) continue;
+
+              const wRat = e0 / e2, hRat = e3 / e1;
+              if (wRat < 0.64 || wRat > 1.56 || hRat < 0.64 || hRat > 1.56) continue;
+
+              const avgW = (e0 + e2) / 2, avgH = (e1 + e3) / 2;
+              const aspPortrait = avgH / avgW;
+              const aspLandscape = avgW / avgH;
+              let aspErr = Math.abs(aspPortrait - EXPECTED_ASPECT);
+              let finalQ = q, usedW = avgW;
+              if (aspErr > 0.46 && Math.abs(aspLandscape - EXPECTED_ASPECT) <= 0.46) {
+                aspErr = Math.abs(aspLandscape - EXPECTED_ASPECT);
+                finalQ = [q[3], q[0], q[1], q[2]];
+                usedW = avgH;
+              }
+              if (aspErr > 0.46) continue;
+
+              let angOk = true;
+              for (let a = 0; a < 4; a++) {
+                const p0 = finalQ[a], p1 = finalQ[(a + 1) % 4], p2 = finalQ[(a + 2) % 4];
+                const v1x = p1.cx - p0.cx, v1y = p1.cy - p0.cy;
+                const v2x = p2.cx - p1.cx, v2y = p2.cy - p1.cy;
+                const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+                if (Math.abs((v1x * v2x + v1y * v2y) / (l1 * l2)) > 0.48) { angOk = false; break; }
+              }
+              if (!angOk) continue;
+
+              const s0 = finalQ[0].size, s1 = finalQ[1].size, s2 = finalQ[2].size, s3 = finalQ[3].size;
+              const minS = Math.min(s0, s1, s2, s3), maxS = Math.max(s0, s1, s2, s3);
+              if (maxS / minS > 2.6) continue;
+              const avgS = (s0 + s1 + s2 + s3) / 4;
+              const sRatio = avgS / usedW;
+              if (sRatio < 0.015 || sRatio > 0.11) continue;
+
+              let qArea = 0;
+              for (let a = 0; a < 4; a++) {
+                const p1 = finalQ[a], p2 = finalQ[(a + 1) % 4];
+                qArea += p1.cx * p2.cy - p2.cx * p1.cy;
+              }
+              qArea = Math.abs(qArea) * 0.5;
+              const areaFrac = qArea / (w * h);
+              if (areaFrac < 0.05) continue;
+
+              // โบนัสเมื่อพบจุดดำกึ่งกลางขอบซ้าย-ขวา (ML / MR) ของใบ ZipGrade
+              const mlX = (finalQ[0].cx + finalQ[3].cx) / 2, mlY = (finalQ[0].cy + finalQ[3].cy) / 2;
+              const mrX = (finalQ[1].cx + finalQ[2].cx) / 2, mrY = (finalQ[1].cy + finalQ[2].cy) / 2;
+              const tol = usedW * 0.10;
+              const hasML = blobs.some(b => Math.hypot(b.cx - mlX, b.cy - mlY) < tol);
+              const hasMR = blobs.some(b => Math.hypot(b.cx - mrX, b.cy - mrY) < tol);
+              const midBonus = (hasML ? 18 : 0) + (hasMR ? 18 : 0);
+
+              const avgFill = (finalQ[0].fill + finalQ[1].fill + finalQ[2].fill + finalQ[3].fill) / 4;
+              const score = areaFrac * 130 + avgFill * 30 - aspErr * 38 + midBonus;
+              if (score > bestScore) { bestScore = score; bestQuad = finalQ; }
+            }
+          }
+        }
+      }
+
+      if (bestQuad) {
+        return { quad: bestQuad, blobs, pass: pIdx + 1 };
+      }
     }
 
-    return { quad: bestQuad, blobs };
+    return { quad: null, blobs: lastBlobs };
   }
 
   // ปรับตำแหน่งศูนย์กลางมุมดำ 4 มุมให้แม่นยำระดับ Sub-pixel บนภาพความละเอียดเต็ม
@@ -1954,53 +2079,211 @@
     return { selectedIdx: best.idx, isDouble, measured };
   }
 
-  // ==================== MAIN PROCESSING PIPELINE ====================
-  function processSourceCanvas(sCanvas, sw, sh) {
+  // ==================== MAIN PROCESSING PIPELINE & MANUAL 4-CORNER FALLBACK ====================
+  function processSourceCanvas(sCanvas, sw, sh, hintQuad = null) {
     isScanningPaused = true;
+    manualCornerMode = false;
     stopLiveLoop();
     clearTimeout(autoResetTimer);
     hideCamError();
+    document.getElementById('manualCornerBar').style.display = 'none';
 
     lastOrigDataUrl = sCanvas.toDataURL('image/jpeg', 0.85);
     showingOrig = false;
 
-    const detScale = Math.min(1, 420 / Math.max(sw, sh));
+    const detScale = Math.min(1, 560 / Math.max(sw, sh));
     const dw = Math.round(sw * detScale), dh = Math.round(sh * detScale);
     detCanvas.width = dw; detCanvas.height = dh;
     detCtx.drawImage(sCanvas, 0, 0, dw, dh);
     const detImg = detCtx.getImageData(0, 0, dw, dh).data;
     const det = detectSheetFullFrame(detImg, dw, dh);
 
-    const preview = document.getElementById('previewCanvas');
-    preview.width = CANON_W; preview.height = CANON_H;
-    const pctx = preview.getContext('2d');
+    const srcRgba = sCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
+    const refineRad = Math.max(14, Math.round(Math.min(sw, sh) * 0.028));
 
-    if (!det || !det.quad) {
-      preview.width = sw; preview.height = sh;
-      pctx.drawImage(sCanvas, 0, 0);
-      if (det && det.blobs) {
-        det.blobs.slice(0, 16).forEach(b => {
-          pctx.beginPath();
-          pctx.arc(b.cx / detScale, b.cy / detScale, 14, 0, Math.PI * 2);
-          pctx.strokeStyle = '#06b6d4'; pctx.lineWidth = 4; pctx.stroke();
-        });
-      }
-      lastDewarpedDataUrl = preview.toDataURL('image/jpeg', 0.88);
-      preview.style.display = 'block';
-      document.getElementById('guideHud').style.display = 'none';
-      document.getElementById('guideSub').style.display = 'none';
-      document.getElementById('captureBtns').style.display = 'none';
-      document.getElementById('afterScanBtns').style.display = 'flex';
-      document.getElementById('btnToggleView').style.display = 'none';
-      document.getElementById('resultBox').style.display = 'none';
-      playBeep(260, 200);
-      showToast('⚠️ หาสี่เหลี่ยมดำนอกไม่ครบ 4 มุม — กรุณาถ่ายให้เห็นกรอบ ZipGrade เต็มแผ่น ไม่เบลอ', 4000);
+    let rawQuad = null;
+    if (det && det.quad) {
+      rawQuad = det.quad.map(p => ({ x: p.cx / detScale, y: p.cy / detScale }));
+    } else if (hintQuad && hintQuad.length === 4) {
+      rawQuad = hintQuad;
+    }
+
+    if (!rawQuad) {
+      // เข้าสู่โหมดลากวาง 4 มุมเองทันที เพื่อให้ตรวจได้ 100% แม้แสงน้อยหรือกระดาษยับ
+      playBeep(260, 180);
+      showToast('📐 จับ 4 มุมอัตโนมัติไม่ครบ — ลากจุดเขียว 1–4 ไปวางที่มุมดำแล้วกดตรวจได้เลย', 4200);
+      enterManualCornerMode(det && det.blobs ? det.blobs.map(b => ({ x: b.cx / detScale, y: b.cy / detScale })) : null);
       return;
     }
 
-    const srcRgba = sCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
-    const refineRad = Math.max(14, Math.round(Math.min(sw, sh) * 0.025));
-    let fullQuad = det.quad.map(p => refineCornerFullRes(srcRgba, sw, sh, { x: p.cx / detScale, y: p.cy / detScale }, refineRad));
+    const fullQuad = rawQuad.map(p => refineCornerFullRes(srcRgba, sw, sh, p, refineRad));
+    lastQuadFullRes = fullQuad.map(p => ({ x: p.x, y: p.y }));
+    gradeFromQuad(sCanvas, sw, sh, srcRgba, fullQuad, false);
+  }
+
+  function enterManualCornerMode(blobHints = null) {
+    const sw = srcCanvas.width, sh = srcCanvas.height;
+    if (!sw || !sh) return;
+    manualCornerMode = true;
+    if (lastQuadFullRes && lastQuadFullRes.length === 4 && !blobHints) {
+      manualCorners = lastQuadFullRes.map(p => ({ x: p.x, y: p.y }));
+    } else {
+      const mx = sw * 0.12, my = sh * 0.10;
+      manualCorners = [
+        { x: mx, y: my },
+        { x: sw - mx, y: my },
+        { x: sw - mx, y: sh - my },
+        { x: mx, y: sh - my }
+      ];
+      if (blobHints && blobHints.length >= 2) {
+        // เลือกจุดใกล้แต่ละมุมเริ่มต้นมากที่สุดถ้ามี
+        for (let ci = 0; ci < 4; ci++) {
+          let best = null, bestD = Math.min(sw, sh) * 0.25;
+          for (const b of blobHints) {
+            const d = Math.hypot(b.x - manualCorners[ci].x, b.y - manualCorners[ci].y);
+            if (d < bestD) { bestD = d; best = b; }
+          }
+          if (best) manualCorners[ci] = { x: best.x, y: best.y };
+        }
+      }
+    }
+    const preview = document.getElementById('previewCanvas');
+    preview.width = sw; preview.height = sh;
+    preview.style.display = 'block';
+    document.getElementById('guideHud').style.display = 'none';
+    document.getElementById('guideSub').style.display = 'none';
+    document.getElementById('captureBtns').style.display = 'none';
+    document.getElementById('afterScanBtns').style.display = 'none';
+    document.getElementById('manualCornerBar').style.display = 'flex';
+    document.getElementById('resultBox').style.display = 'none';
+    drawManualCornerOverlay();
+  }
+
+  function drawManualCornerOverlay() {
+    if (!manualCornerMode || !manualCorners) return;
+    const preview = document.getElementById('previewCanvas');
+    const pctx = preview.getContext('2d');
+    const sw = preview.width, sh = preview.height;
+    pctx.drawImage(srcCanvas, 0, 0, sw, sh);
+
+    // วาดกรอบเชื่อม 4 มุม
+    pctx.save();
+    pctx.strokeStyle = '#22c55e';
+    pctx.lineWidth = Math.max(4, sw * 0.005);
+    pctx.beginPath();
+    pctx.moveTo(manualCorners[0].x, manualCorners[0].y);
+    for (let i = 1; i < 4; i++) pctx.lineTo(manualCorners[i].x, manualCorners[i].y);
+    pctx.closePath();
+    pctx.stroke();
+
+    const r = Math.max(22, sw * 0.032);
+    const labels = ['1', '2', '3', '4'];
+    manualCorners.forEach((p, idx) => {
+      pctx.beginPath();
+      pctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      pctx.fillStyle = draggingCornerIdx === idx ? 'rgba(245, 158, 11, 0.45)' : 'rgba(34, 197, 94, 0.32)';
+      pctx.fill();
+      pctx.lineWidth = Math.max(4, sw * 0.005);
+      pctx.strokeStyle = draggingCornerIdx === idx ? '#f59e0b' : '#22c55e';
+      pctx.stroke();
+
+      // กากบาทเล็งตรงกลาง
+      pctx.beginPath();
+      pctx.moveTo(p.x - r * 0.45, p.y); pctx.lineTo(p.x + r * 0.45, p.y);
+      pctx.moveTo(p.x, p.y - r * 0.45); pctx.lineTo(p.x, p.y + r * 0.45);
+      pctx.lineWidth = 2.5; pctx.strokeStyle = '#ffffff'; pctx.stroke();
+
+      pctx.font = `bold ${Math.round(r * 0.9)}px Prompt, sans-serif`;
+      pctx.fillStyle = '#ffffff';
+      pctx.strokeStyle = '#0f172a';
+      pctx.lineWidth = 4;
+      pctx.strokeText(labels[idx], p.x + r * 0.65, p.y - r * 0.55);
+      pctx.fillText(labels[idx], p.x + r * 0.65, p.y - r * 0.55);
+    });
+    pctx.restore();
+  }
+
+  function getCanvasPointerPos(ev) {
+    const preview = document.getElementById('previewCanvas');
+    const rect = preview.getBoundingClientRect();
+    const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+    const clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
+    // คำนวณพิกัดจริงภายใต้ object-fit: contain
+    const imgRatio = preview.width / preview.height;
+    const boxRatio = rect.width / rect.height;
+    let drawW = rect.width, drawH = rect.height, offX = 0, offY = 0;
+    if (imgRatio > boxRatio) {
+      drawH = rect.width / imgRatio; offY = (rect.height - drawH) / 2;
+    } else {
+      drawW = rect.height * imgRatio; offX = (rect.width - drawW) / 2;
+    }
+    const x = ((clientX - rect.left - offX) / drawW) * preview.width;
+    const y = ((clientY - rect.top - offY) / drawH) * preview.height;
+    return {
+      x: Math.max(0, Math.min(preview.width, x)),
+      y: Math.max(0, Math.min(preview.height, y))
+    };
+  }
+
+  function initManualCornerEvents() {
+    const preview = document.getElementById('previewCanvas');
+    if (!preview || preview._cornerBound) return;
+    preview._cornerBound = true;
+
+    const onDown = ev => {
+      if (!manualCornerMode || !manualCorners) return;
+      ev.preventDefault();
+      const pos = getCanvasPointerPos(ev);
+      const hitRad = Math.max(52, preview.width * 0.085);
+      let bestI = -1, bestD = hitRad;
+      manualCorners.forEach((p, i) => {
+        const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+        if (d < bestD) { bestD = d; bestI = i; }
+      });
+      draggingCornerIdx = bestI;
+      if (draggingCornerIdx >= 0) {
+        manualCorners[draggingCornerIdx] = pos;
+        drawManualCornerOverlay();
+      }
+    };
+    const onMove = ev => {
+      if (!manualCornerMode || draggingCornerIdx < 0) return;
+      ev.preventDefault();
+      manualCorners[draggingCornerIdx] = getCanvasPointerPos(ev);
+      drawManualCornerOverlay();
+    };
+    const onUp = () => {
+      if (draggingCornerIdx >= 0) {
+        draggingCornerIdx = -1;
+        drawManualCornerOverlay();
+      }
+    };
+
+    preview.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    preview.addEventListener('touchstart', onDown, { passive: false });
+    preview.addEventListener('touchmove', onMove, { passive: false });
+    preview.addEventListener('touchend', onUp);
+  }
+
+  function confirmManualCorners() {
+    if (!manualCorners || manualCorners.length !== 4) return;
+    manualCornerMode = false;
+    document.getElementById('manualCornerBar').style.display = 'none';
+    const sw = srcCanvas.width, sh = srcCanvas.height;
+    const srcRgba = srcCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
+    const refineRad = Math.max(12, Math.round(Math.min(sw, sh) * 0.022));
+    const refined = manualCorners.map(p => refineCornerFullRes(srcRgba, sw, sh, p, refineRad));
+    lastQuadFullRes = refined.map(p => ({ x: p.x, y: p.y }));
+    gradeFromQuad(srcCanvas, sw, sh, srcRgba, refined, true);
+  }
+
+  function gradeFromQuad(sCanvas, sw, sh, srcRgba, fullQuadInput, isManual) {
+    const preview = document.getElementById('previewCanvas');
+    preview.width = CANON_W; preview.height = CANON_H;
+    const pctx = preview.getContext('2d');
+    let fullQuad = fullQuadInput.map(p => ({ x: p.x, y: p.y }));
 
     let warpedRgba = warpToCanonical(srcRgba, sw, sh, fullQuad);
     let ink = computeInkMap(warpedRgba, CANON_W, CANON_H);
@@ -2096,7 +2379,7 @@
     document.getElementById('resultBox').style.display = 'block';
 
     document.getElementById('alignStatus').innerHTML =
-      `<span class="align-badge align-ok">🎯 จับมุม ZipGrade 4 มุม & ปรับภาพตรงสำเร็จ${flipped ? ' (หมุนภาพตั้งตรงให้อัตโนมัติ)' : ''}</span>`;
+      `<span class="align-badge align-ok">🎯 ${isManual ? 'ปรับภาพตรงจาก 4 มุมที่วางเองสำเร็จ' : 'จับมุม ZipGrade 4 มุม & ปรับภาพตรงสำเร็จ'}${flipped ? ' (หมุนภาพตั้งตรงให้อัตโนมัติ)' : ''}</span>`;
 
     // จับคู่นักเรียนจากรหัสนักเรียนที่อ่านได้
     document.getElementById('stuIdInput').value = detectedStuId;
@@ -2165,7 +2448,9 @@
   function resetCamera() {
     clearTimeout(autoResetTimer);
     isScanningPaused = false;
+    manualCornerMode = false;
     showingOrig = false;
+    document.getElementById('manualCornerBar').style.display = 'none';
     document.getElementById('previewCanvas').style.display = 'none';
     document.getElementById('guideHud').style.display = 'block';
     document.getElementById('guideSub').style.display = 'block';
